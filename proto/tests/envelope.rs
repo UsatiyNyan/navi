@@ -84,7 +84,7 @@ fn update_roundtrips_point_cloud_and_static_transform() {
     assert_eq!(point_cloud.topic_id(), "lidar");
     assert_eq!(point_cloud.frame_id(), "laser");
     assert_eq!(point_cloud.update_type(), UpdateType::Incremental);
-    let points = point_cloud.points().unwrap();
+    let points = point_cloud.points();
     assert_eq!(points.len(), 2);
     assert_eq!(points.get(0).position(), &FVec3::new(1.0, 2.0, 3.0));
     assert_eq!(points.get(0).color(), &red());
@@ -144,11 +144,11 @@ fn metadata_roundtrips_static_mesh_and_open_ended_log() {
 
     let mesh = metadata.meshes().unwrap().get(0);
     assert_eq!(mesh.mesh_id(), "cube");
-    let vertices = mesh.vertices().unwrap();
+    let vertices = mesh.vertices();
     assert_eq!(vertices.len(), 3);
     assert_eq!(vertices.get(1).position(), &FVec3::new(1.0, 0.0, 0.0));
     assert_eq!(vertices.get(1).color(), &green());
-    let indices: Vec<u32> = mesh.indices().unwrap().iter().collect();
+    let indices: Vec<u32> = mesh.indices().iter().collect();
     assert_eq!(indices, [0, 1, 2]);
 }
 

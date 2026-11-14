@@ -101,7 +101,7 @@ table PointCloud {
   topic_id: string (required);
   update_type: UpdateType;
   frame_id: string (required);
-  points: [PointCloudVertex];
+  points: [PointCloudVertex] (required);
 }
 
 table DynamicMesh {
@@ -109,8 +109,8 @@ table DynamicMesh {
   topic_id: string (required);
   update_type: UpdateType;
   frame_id: string (required);
-  vertices: [MeshVertex];
-  indices: [uint]; // triangle list into `vertices`
+  vertices: [MeshVertex] (required);
+  indices: [uint] (required);
 }
 
 table StaticMeshInstance {
@@ -132,16 +132,16 @@ table Path {
   topic_id: string (required);
   update_type: UpdateType;
   frame_id: string (required);
-  vertices: [PathVertex];
-  starts: [uint];
+  vertices: [PathVertex] (required);
+  starts: [uint] (required);
 }
 
 // --- envelope ---
 
 table StaticMesh {
   mesh_id: string (required);
-  vertices: [MeshVertex];
-  indices: [uint]; // triangle list into `vertices`
+  vertices: [MeshVertex] (required);
+  indices: [uint] (required);
 }
 
 table LogMetadata {
