@@ -18,8 +18,27 @@ impl From<&Transform> for GpuTransform {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Transform {
-    rotation: glam::DQuat,
-    translation: glam::DVec3,
+    pub rotation: glam::DQuat,
+    pub translation: glam::DVec3,
+}
+
+impl From<(&proto::DQuat, &proto::DVec3)> for Transform {
+    fn from(value: (&proto::DQuat, &proto::DVec3)) -> Self {
+        let (rot, tr) = value;
+        Self {
+            rotation: glam::DQuat {
+                x: rot.x(),
+                y: rot.y(),
+                z: rot.z(),
+                w: rot.w(),
+            },
+            translation: glam::DVec3 {
+                x: tr.x(),
+                y: tr.y(),
+                z: tr.z(),
+            },
+        }
+    }
 }
 
 impl lib::buffer::Transform for Transform {

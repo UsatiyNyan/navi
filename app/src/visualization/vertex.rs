@@ -22,6 +22,18 @@ impl UnlitVertex {
     }
 }
 
+impl From<&proto::MeshVertex> for UnlitVertex {
+    fn from(value: &proto::MeshVertex) -> Self {
+        let p = value.position();
+        let c = value.color();
+        Self {
+            position: [p.x(), p.y(), p.z()],
+            padding0: 0,
+            color: [c.r(), c.g(), c.b(), c.a()].map(|x| (x as f32) / 255.0),
+        }
+    }
+}
+
 impl Vertex for UnlitVertex {
     fn desc() -> wgpu::VertexBufferLayout<'static> {
         use std::mem::size_of;
