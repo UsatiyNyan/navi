@@ -81,7 +81,9 @@ impl wa::ApplicationHandler<ConductorMessage> for Conductor {
                 Ok(ingested) => {
                     self.tea.enqueue(app::Message::Ingested(ingested));
                 }
-                Err(_) => todo!(),
+                Err(e) => {
+                    log::error!("ingest failed, skipping: {e} TODO: enqueue message for tea");
+                }
             },
         }
     }

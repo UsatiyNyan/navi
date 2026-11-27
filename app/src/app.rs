@@ -161,7 +161,6 @@ pub(crate) fn ingest(
     resources: &mut Resources,
     payload: BufferPayload,
 ) -> anyhow::Result<Ingested> {
-    let to_ts = |t: &proto::Time| buffer::Timestamp::new(t.sec(), t.nsec() as i32).ok();
     let fvec3 = |v: &proto::FVec3| glam::Vec3::new(v.x(), v.y(), v.z());
     let fquat = |q: &proto::FQuat| glam::Quat::from_xyzw(q.x(), q.y(), q.z(), q.w());
 
@@ -171,11 +170,25 @@ pub(crate) fn ingest(
 
     if let Some(metadata) = envelope.body_as_metadata() {
         if let Some(log) = metadata.log() {
-            if let Some(x) = log.start().and_then(to_ts) {
-                result.scrubber_range.accum_ts_start(x)
+            if let Some(start) = log.start() {
+                match timestamp(start) {
+                    Ok(ts) => {
+                        result.scrubber_range.accum_ts_start(ts);
+                    }
+                    Err(e) => {
+                        log::error!("log.start {e}");
+                    }
+                }
             }
-            if let Some(x) = log.end().and_then(to_ts) {
-                result.scrubber_range.accum_ts_end(x)
+            if let Some(end) = log.end() {
+                match timestamp(end) {
+                    Ok(ts) => {
+                        result.scrubber_range.accum_ts_end(ts);
+                    }
+                    Err(e) => {
+                        log::error!("log.end {e}");
+                    }
+                }
             }
         }
         if let Some(meshes) = metadata.meshes() {
@@ -196,24 +209,36 @@ pub(crate) fn ingest(
     if let Some(update) = envelope.body_as_update() {
         if let Some(transforms) = update.transforms() {
             for transform in transforms {
-                let ts = transform.ts().and_then(to_ts);
-                let child = resources.tf_store.intern(transform.child_frame_id());
-                let parent = resources.tf_store.intern(transform.parent_frame_id());
+                let child_id = transform.child_frame_id();
+                let parent_id = transform.parent_frame_id();
+                let ts = match transform.ts().map(timestamp).transpose() {
+                    Ok(ts) => ts,
+                    Err(e) => {
+                        log::error!("ts for tf {parent_id}<-{child_id}: {e}");
+                        continue;
+                    }
+                };
+                if let Some(ts) = ts {
+                    result.scrubber_range.accum_ts(ts);
+                }
+                let child = resources.tf_store.intern(child_id);
+                let parent = resources.tf_store.intern(parent_id);
                 let tf = (transform.rotation(), transform.translation()).into();
-                resources.tf_store.insert(child, parent, ts, tf);
+                if resources.tf_store.insert(child, parent, ts, tf).is_some() {
+                    log::warn!("tf {parent_id}<-{child_id} switched static/dynamic");
+                }
             }
         }
 
         if let Some(poses) = update.poses() {
             for pose in poses {
                 let topic_id = pose.topic_id();
-                let ts = match to_ts(pose.ts()) {
-                    Some(ts) => ts,
-                    None => {
-                        log::error!("failed to parse ts in {topic_id}");
-                        continue;
-                    }
+                let Ok(ts) = timestamp(pose.ts())
+                    .inspect_err(|e| log::error!("ts for topic={topic_id}: {e}"))
+                else {
+                    continue;
                 };
+                result.scrubber_range.accum_ts(ts);
                 let frame_id = resources.tf_store.intern(pose.frame_id());
                 let tf = (pose.rotation(), pose.translation()).into();
                 resources
@@ -226,13 +251,12 @@ pub(crate) fn ingest(
         if let Some(point_clouds) = update.point_clouds() {
             for point_cloud in point_clouds {
                 let topic_id = point_cloud.topic_id();
-                let ts = match to_ts(point_cloud.ts()) {
-                    Some(ts) => ts,
-                    None => {
-                        log::error!("failed to parse ts in {topic_id}");
-                        continue;
-                    }
+                let Ok(ts) = timestamp(point_cloud.ts())
+                    .inspect_err(|e| log::error!("ts for topic={topic_id}: {e}"))
+                else {
+                    continue;
                 };
+                result.scrubber_range.accum_ts(ts);
                 let update_type = point_cloud.update_type();
                 let frame_id = resources.tf_store.intern(point_cloud.frame_id());
                 let vertices = point_cloud.vertices().iter().map(Into::into).collect();
@@ -250,13 +274,12 @@ pub(crate) fn ingest(
         if let Some(dynamic_meshes) = update.dynamic_meshes() {
             for dynamic_mesh in dynamic_meshes {
                 let topic_id = dynamic_mesh.topic_id();
-                let ts = match to_ts(dynamic_mesh.ts()) {
-                    Some(ts) => ts,
-                    None => {
-                        log::error!("failed to parse ts in {topic_id}");
-                        continue;
-                    }
+                let Ok(ts) = timestamp(dynamic_mesh.ts())
+                    .inspect_err(|e| log::error!("ts for topic={topic_id}: {e}"))
+                else {
+                    continue;
                 };
+                result.scrubber_range.accum_ts(ts);
                 let update_type = dynamic_mesh.update_type();
                 let frame_id = resources.tf_store.intern(dynamic_mesh.frame_id());
                 let vertices = dynamic_mesh.vertices().iter().map(Into::into).collect();
@@ -275,13 +298,12 @@ pub(crate) fn ingest(
         if let Some(static_meshes) = update.static_meshes() {
             for static_mesh in static_meshes {
                 let topic_id = static_mesh.topic_id();
-                let ts = match to_ts(static_mesh.ts()) {
-                    Some(ts) => ts,
-                    None => {
-                        log::error!("failed to parse ts in {topic_id}");
-                        continue;
-                    }
+                let Ok(ts) = timestamp(static_mesh.ts())
+                    .inspect_err(|e| log::error!("ts for topic={topic_id}: {e}"))
+                else {
+                    continue;
                 };
+                result.scrubber_range.accum_ts(ts);
                 let update_type = static_mesh.update_type();
                 let frame_id = resources.tf_store.intern(static_mesh.frame_id());
                 let mesh_id = match resources.mesh_store.entry(static_mesh.mesh_id()) {
@@ -305,13 +327,12 @@ pub(crate) fn ingest(
         if let Some(paths) = update.paths() {
             for path in paths {
                 let topic_id = path.topic_id();
-                let ts = match to_ts(path.ts()) {
-                    Some(ts) => ts,
-                    None => {
-                        log::error!("failed to parse ts in {topic_id}");
-                        continue;
-                    }
+                let Ok(ts) = timestamp(path.ts())
+                    .inspect_err(|e| log::error!("ts for topic={topic_id}: {e}"))
+                else {
+                    continue;
                 };
+                result.scrubber_range.accum_ts(ts);
                 let update_type = path.update_type();
                 let frame_id = resources.tf_store.intern(path.frame_id());
                 let normal = path.normal().map(fvec3).unwrap_or(glam::Vec3::Y); // up is Y
@@ -334,4 +355,9 @@ pub(crate) fn ingest(
     }
 
     Ok(result)
+}
+
+fn timestamp(ts: &proto::Time) -> anyhow::Result<buffer::Timestamp> {
+    let nsec = i32::try_from(ts.nsec())?;
+    Ok(buffer::Timestamp::new(ts.sec(), nsec)?)
 }
