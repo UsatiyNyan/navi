@@ -57,6 +57,12 @@ impl<D> TopicStore<D> {
             None => TopicEntry::Vacant(VacantTopicEntry(self, topic)),
         }
     }
+    pub fn get_or_emplace<'a>(&'a mut self, topic: &'a str) -> &'a mut Timeline<D> {
+        match self.entry(topic) {
+            TopicEntry::Occupied(_, timeline) => timeline,
+            TopicEntry::Vacant(entry) => entry.emplace().1,
+        }
+    }
     pub fn get(&self, id: TopicId<D>) -> &Timeline<D> {
         &self.items[Into::<u32>::into(id) as usize]
     }

@@ -77,10 +77,12 @@ impl wa::ApplicationHandler<ConductorMessage> for Conductor {
                 self.render.request_redraw();
             }
             ConductorMessage::Message(message) => self.tea.enqueue(message),
-            ConductorMessage::Ingest(payload) => {
-                let message = app::ingest(&mut self.resources, payload);
-                self.tea.enqueue(message);
-            }
+            ConductorMessage::Ingest(payload) => match app::ingest(&mut self.resources, payload) {
+                Ok(ingested) => {
+                    self.tea.enqueue(app::Message::Ingested(ingested));
+                }
+                Err(_) => todo!(),
+            },
         }
     }
 

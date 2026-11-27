@@ -4,10 +4,9 @@ use super::{
 };
 use lib::{buffer, tea};
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum BufferPayload {
-    BufferPayload,
-    // TODO
+#[derive(Debug)]
+pub(crate) struct BufferPayload {
+    pub bytes: Box<[u8]>,
 }
 
 #[derive(Default)]
@@ -158,6 +157,181 @@ impl tea::Model<Message> for Model {
     }
 }
 
-pub(crate) fn ingest(resources: &mut Resources, payload: BufferPayload) -> Message {
-    todo!()
+pub(crate) fn ingest(
+    resources: &mut Resources,
+    payload: BufferPayload,
+) -> anyhow::Result<Ingested> {
+    let to_ts = |t: &proto::Time| buffer::Timestamp::new(t.sec(), t.nsec() as i32).ok();
+    let fvec3 = |v: &proto::FVec3| glam::Vec3::new(v.x(), v.y(), v.z());
+    let fquat = |q: &proto::FQuat| glam::Quat::from_xyzw(q.x(), q.y(), q.z(), q.w());
+
+    let envelope = proto::root_as_envelope(&payload.bytes)?;
+
+    let mut result = Ingested::default();
+
+    if let Some(metadata) = envelope.body_as_metadata() {
+        if let Some(log) = metadata.log() {
+            if let Some(x) = log.start().and_then(to_ts) {
+                result.scrubber_range.accum_ts_start(x)
+            }
+            if let Some(x) = log.end().and_then(to_ts) {
+                result.scrubber_range.accum_ts_end(x)
+            }
+        }
+        if let Some(meshes) = metadata.meshes() {
+            for mesh in meshes {
+                let vertices = mesh.vertices().iter().map(Into::into).collect();
+                let indices = mesh.indices().iter().collect();
+                let value = mesh::CpuMesh { vertices, indices };
+                match resources.mesh_store.entry(mesh.mesh_id()) {
+                    mesh::MeshEntry::Occupied(entry) => entry.assign(value),
+                    mesh::MeshEntry::Vacant(entry) => {
+                        let _ = entry.insert(value);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(update) = envelope.body_as_update() {
+        if let Some(transforms) = update.transforms() {
+            for transform in transforms {
+                let ts = transform.ts().and_then(to_ts);
+                let child = resources.tf_store.intern(transform.child_frame_id());
+                let parent = resources.tf_store.intern(transform.parent_frame_id());
+                let tf = (transform.rotation(), transform.translation()).into();
+                resources.tf_store.insert(child, parent, ts, tf);
+            }
+        }
+
+        if let Some(poses) = update.poses() {
+            for pose in poses {
+                let topic_id = pose.topic_id();
+                let ts = match to_ts(pose.ts()) {
+                    Some(ts) => ts,
+                    None => {
+                        log::error!("failed to parse ts in {topic_id}");
+                        continue;
+                    }
+                };
+                let frame_id = resources.tf_store.intern(pose.frame_id());
+                let tf = (pose.rotation(), pose.translation()).into();
+                resources
+                    .pose_topics
+                    .get_or_emplace(topic_id)
+                    .insert(ts, data::Pose { frame_id, tf });
+            }
+        }
+
+        if let Some(point_clouds) = update.point_clouds() {
+            for point_cloud in point_clouds {
+                let topic_id = point_cloud.topic_id();
+                let ts = match to_ts(point_cloud.ts()) {
+                    Some(ts) => ts,
+                    None => {
+                        log::error!("failed to parse ts in {topic_id}");
+                        continue;
+                    }
+                };
+                let update_type = point_cloud.update_type();
+                let frame_id = resources.tf_store.intern(point_cloud.frame_id());
+                let vertices = point_cloud.vertices().iter().map(Into::into).collect();
+                resources.pcl_topics.get_or_emplace(topic_id).insert(
+                    ts,
+                    data::PointCloud {
+                        update_type,
+                        frame_id,
+                        vertices,
+                    },
+                );
+            }
+        }
+
+        if let Some(dynamic_meshes) = update.dynamic_meshes() {
+            for dynamic_mesh in dynamic_meshes {
+                let topic_id = dynamic_mesh.topic_id();
+                let ts = match to_ts(dynamic_mesh.ts()) {
+                    Some(ts) => ts,
+                    None => {
+                        log::error!("failed to parse ts in {topic_id}");
+                        continue;
+                    }
+                };
+                let update_type = dynamic_mesh.update_type();
+                let frame_id = resources.tf_store.intern(dynamic_mesh.frame_id());
+                let vertices = dynamic_mesh.vertices().iter().map(Into::into).collect();
+                let indices = dynamic_mesh.indices().iter().collect();
+                resources.dmesh_topics.get_or_emplace(topic_id).insert(
+                    ts,
+                    data::DynamicMesh {
+                        update_type,
+                        frame_id,
+                        mesh: mesh::CpuMesh { vertices, indices },
+                    },
+                );
+            }
+        }
+
+        if let Some(static_meshes) = update.static_meshes() {
+            for static_mesh in static_meshes {
+                let topic_id = static_mesh.topic_id();
+                let ts = match to_ts(static_mesh.ts()) {
+                    Some(ts) => ts,
+                    None => {
+                        log::error!("failed to parse ts in {topic_id}");
+                        continue;
+                    }
+                };
+                let update_type = static_mesh.update_type();
+                let frame_id = resources.tf_store.intern(static_mesh.frame_id());
+                let mesh_id = match resources.mesh_store.entry(static_mesh.mesh_id()) {
+                    mesh::MeshEntry::Occupied(entry) => entry.id(),
+                    mesh::MeshEntry::Vacant(entry) => entry.reserve(),
+                };
+                resources.smesh_topics.get_or_emplace(topic_id).insert(
+                    ts,
+                    data::StaticMesh {
+                        update_type,
+                        frame_id,
+                        mesh_id,
+                        scale: fvec3(static_mesh.scale()),
+                        rotation: fquat(static_mesh.rotation()),
+                        translation: fvec3(static_mesh.translation()),
+                    },
+                );
+            }
+        }
+
+        if let Some(paths) = update.paths() {
+            for path in paths {
+                let topic_id = path.topic_id();
+                let ts = match to_ts(path.ts()) {
+                    Some(ts) => ts,
+                    None => {
+                        log::error!("failed to parse ts in {topic_id}");
+                        continue;
+                    }
+                };
+                let update_type = path.update_type();
+                let frame_id = resources.tf_store.intern(path.frame_id());
+                let normal = path.normal().map(fvec3).unwrap_or(glam::Vec3::Y); // up is Y
+                let width = path.width();
+                let vertices = path.vertices().iter().map(Into::into).collect();
+                let starts = path.starts().iter().collect();
+                resources.path_topics.get_or_emplace(topic_id).insert(
+                    ts,
+                    data::Path {
+                        update_type,
+                        frame_id,
+                        normal,
+                        width,
+                        vertices,
+                        starts,
+                    },
+                );
+            }
+        }
+    }
+
+    Ok(result)
 }
