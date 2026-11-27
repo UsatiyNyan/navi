@@ -1,5 +1,5 @@
 use super::{
-    platform,
+    platform, synthetic,
     visualization::{data, mesh, transform},
 };
 use lib::{buffer, tea};
@@ -125,11 +125,17 @@ impl tea::Model<Message> for Model {
     fn init() -> (Self, tea::Effects<Message, Self::Ext>) {
         (
             Self {
-                playback: Playback::Paused,
+                playback: Playback::Live,
                 scrubber: None,
                 scrubber_range: Default::default(),
             },
-            Default::default(),
+            vec![Box::new(|cs: &tea::Capabilities<Message, Self::Ext>| {
+                if let Some(ext) = cs.ext().upgrade() {
+                    for payload in synthetic::live(buffer::Timestamp::now()) {
+                        ext.ingest(payload);
+                    }
+                }
+            })],
         )
     }
 

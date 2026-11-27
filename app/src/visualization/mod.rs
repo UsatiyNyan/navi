@@ -44,51 +44,6 @@ impl Visualization {
 
         let shader = shader::Unlit::new(device, handle, camera.mvp());
 
-        let vertices: &[vertex::UnlitVertex] = {
-            let r = [1.0, 0.0, 0.0, 1.0];
-            let g = [0.0, 1.0, 0.0, 1.0];
-            let b = [0.0, 0.0, 1.0, 1.0];
-            type V = vertex::UnlitVertex;
-            &[
-                V::new([0.5, 0.5, 0.5], r),   // top right
-                V::new([0.5, -0.5, 0.5], g),  // bottom right
-                V::new([-0.5, -0.5, 0.5], r), // bottom left
-                V::new([-0.5, 0.5, 0.5], b),  // top left
-                // right face
-                V::new([0.5, 0.5, 0.5], g),   // top right
-                V::new([0.5, -0.5, 0.5], r),  // bottom right
-                V::new([0.5, -0.5, -0.5], g), // bottom left
-                V::new([0.5, 0.5, -0.5], b),  // top left
-                // back face
-                V::new([0.5, 0.5, -0.5], b),   // top right
-                V::new([0.5, -0.5, -0.5], g),  // bottom right
-                V::new([-0.5, -0.5, -0.5], b), // bottom left
-                V::new([-0.5, 0.5, -0.5], r),  // top left
-                // left face
-                V::new([-0.5, 0.5, -0.5], r),  // top right
-                V::new([-0.5, -0.5, -0.5], g), // bottom right
-                V::new([-0.5, -0.5, 0.5], r),  // bottom left
-                V::new([-0.5, 0.5, 0.5], b),   // top left
-                // top face
-                V::new([0.5, 0.5, 0.5], g),   // top right
-                V::new([0.5, 0.5, -0.5], r),  // bottom right
-                V::new([-0.5, 0.5, -0.5], g), // bottom left
-                V::new([-0.5, 0.5, 0.5], b),  // top left
-                // bottom face
-                V::new([0.5, -0.5, 0.5], b),   // top right
-                V::new([0.5, -0.5, -0.5], g),  // bottom right
-                V::new([-0.5, -0.5, -0.5], b), // bottom left
-                V::new([-0.5, -0.5, 0.5], r),  // top left
-            ]
-        };
-        const INDICES: &[u32] = &[
-            3, 1, 0, 3, 2, 1, // front face
-            4, 5, 7, 5, 6, 7, // right face
-            8, 9, 11, 9, 10, 11, // back face
-            12, 13, 15, 13, 14, 15, // left face
-            16, 17, 19, 17, 18, 19, // top face
-            23, 21, 20, 23, 22, 21, // bottom face
-        ];
         const INSTANCES: &[instance::Instance] = &[instance::Instance {
             translation: [0.0, 0.0, 0.0],
             frame: 0,
@@ -104,10 +59,7 @@ impl Visualization {
 
         let mesh_id = match resources.mesh_store.entry("cube") {
             mesh::MeshEntry::Occupied(entry) => entry.id(),
-            mesh::MeshEntry::Vacant(entry) => entry.insert(mesh::CpuMesh {
-                vertices: vertices.into(),
-                indices: INDICES.into(),
-            }),
+            mesh::MeshEntry::Vacant(entry) => entry.reserve(),
         };
 
         let scene = Scene {
