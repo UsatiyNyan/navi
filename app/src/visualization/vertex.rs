@@ -22,10 +22,10 @@ impl UnlitVertex {
     }
 }
 
-impl From<&proto::MeshVertex> for UnlitVertex {
-    fn from(value: &proto::MeshVertex) -> Self {
-        let p = value.position();
-        let c = value.color();
+impl From<&proto::UnlitVertex> for UnlitVertex {
+    fn from(v: &proto::UnlitVertex) -> Self {
+        let p = v.position();
+        let c = v.color();
         Self {
             position: [p.x(), p.y(), p.z()],
             padding0: 0,

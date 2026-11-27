@@ -58,21 +58,9 @@ enum UpdateType: ubyte {
 
 // --- vertices ---
 
-struct PointCloudVertex {
+struct UnlitVertex {
   position: FVec3;
   color: Color;
-}
-
-// TODO: material
-struct MeshVertex {
-  position: FVec3;
-  color: Color;
-}
-
-struct PathVertex {
-  position: FVec3;
-  color: Color;
-  width: float;
 }
 
 // --- transforms ---
@@ -101,15 +89,16 @@ table PointCloud {
   topic_id: string (required);
   update_type: UpdateType;
   frame_id: string (required);
-  points: [PointCloudVertex] (required);
+  vertices: [UnlitVertex] (required);
 }
 
+// TODO: material
 table DynamicMesh {
   ts: Time (required);
   topic_id: string (required);
   update_type: UpdateType;
   frame_id: string (required);
-  vertices: [MeshVertex] (required);
+  vertices: [UnlitVertex] (required);
   indices: [uint] (required);
 }
 
@@ -132,7 +121,9 @@ table Path {
   topic_id: string (required);
   update_type: UpdateType;
   frame_id: string (required);
-  vertices: [PathVertex] (required);
+  normal: FVec3;
+  width: float = 1.0;
+  vertices: [UnlitVertex] (required);
   starts: [uint] (required);
 }
 
@@ -140,7 +131,7 @@ table Path {
 
 table StaticMesh {
   mesh_id: string (required);
-  vertices: [MeshVertex] (required);
+  vertices: [UnlitVertex] (required);
   indices: [uint] (required);
 }
 

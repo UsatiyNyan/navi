@@ -75,11 +75,7 @@ impl MeshStore {
     pub fn upload(&mut self, device: &wgpu::Device) {
         for (id, cpu_mesh) in self.cpu_queue.drain(..) {
             let label = self.names.name(id);
-            let gpu_mesh = match &cpu_mesh.vertices {
-                CpuVertices::Unlit(vertices) => {
-                    GpuMesh::new(device, label, &vertices, &cpu_mesh.indices)
-                }
-            };
+            let gpu_mesh = GpuMesh::new(device, label, &cpu_mesh.vertices, &cpu_mesh.indices);
             let index = Into::<u32>::into(id) as usize;
             debug_assert!(index < self.gpu_items.len());
             self.gpu_items[index] = Some(gpu_mesh);
@@ -126,20 +122,8 @@ impl<'a> VacantMeshEntry<'a> {
 }
 
 pub struct CpuMesh {
-    pub vertices: CpuVertices,
+    pub vertices: Box<[vertex::UnlitVertex]>,
     pub indices: Box<[u32]>,
-}
-impl CpuMesh {
-    pub fn unlit(vertices: Box<[vertex::UnlitVertex]>, indices: Box<[u32]>) -> Self {
-        Self {
-            vertices: CpuVertices::Unlit(vertices),
-            indices,
-        }
-    }
-}
-
-pub enum CpuVertices {
-    Unlit(Box<[vertex::UnlitVertex]>),
 }
 
 pub struct GpuMesh {

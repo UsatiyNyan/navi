@@ -1,4 +1,4 @@
-use super::{mesh, transform};
+use super::{mesh, transform, vertex};
 use lib::buffer;
 
 pub struct Pose {
@@ -9,14 +9,16 @@ pub struct Pose {
 pub struct PointCloud {
     pub update_type: proto::UpdateType,
     pub frame_id: buffer::FrameId,
-    pub points: Box<[glam::Vec3]>,
-    pub colors: Box<[glam::Vec4]>,
+    pub vertices: Box<[vertex::UnlitVertex]>,
 }
 
 pub struct StaticMesh {
     pub update_type: proto::UpdateType,
     pub frame_id: buffer::FrameId,
-    pub mesh: mesh::MeshId,
+    pub mesh_id: mesh::MeshId,
+    pub scale: glam::Vec3,
+    pub rotation: glam::Quat,
+    pub translation: glam::Vec3,
 }
 
 pub struct DynamicMesh {
@@ -28,4 +30,8 @@ pub struct DynamicMesh {
 pub struct Path {
     pub update_type: proto::UpdateType,
     pub frame_id: buffer::FrameId,
+    pub normal: glam::Vec3,
+    pub width: f32,
+    pub vertices: Box<[vertex::UnlitVertex]>,
+    pub starts: Box<[u32]>,
 }
