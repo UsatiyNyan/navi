@@ -1,6 +1,6 @@
 use super::{
     platform,
-    visualization::{self, mesh},
+    visualization::{data, mesh, transform},
 };
 use lib::{buffer, tea};
 
@@ -12,8 +12,34 @@ pub(crate) enum BufferPayload {
 
 #[derive(Default)]
 pub(crate) struct Resources {
-    pub buffer: buffer::Buffer<visualization::data::Topic, visualization::transform::Transform>,
+    pub tf_store: buffer::TransformStore<transform::Transform>,
+    pub pose_topics: buffer::TopicStore<data::Pose>,
+    pub pcl_topics: buffer::TopicStore<data::PointCloud>,
+    pub smesh_topics: buffer::TopicStore<data::StaticMesh>,
+    pub dmesh_topics: buffer::TopicStore<data::DynamicMesh>,
+    pub path_topics: buffer::TopicStore<data::Path>,
     pub mesh_store: mesh::MeshStore,
+}
+
+impl Resources {
+    fn evict_around(&mut self, ts: buffer::Timestamp, window: buffer::Duration, margin: usize) {
+        self.tf_store.evict_around(ts, window, margin);
+        self.pose_topics
+            .iter_mut()
+            .for_each(|(_, tl)| tl.evict_around(ts, window, margin));
+        self.pcl_topics
+            .iter_mut()
+            .for_each(|(_, tl)| tl.evict_around(ts, window, margin));
+        self.smesh_topics
+            .iter_mut()
+            .for_each(|(_, tl)| tl.evict_around(ts, window, margin));
+        self.dmesh_topics
+            .iter_mut()
+            .for_each(|(_, tl)| tl.evict_around(ts, window, margin));
+        self.path_topics
+            .iter_mut()
+            .for_each(|(_, tl)| tl.evict_around(ts, window, margin));
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
