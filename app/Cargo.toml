@@ -20,6 +20,7 @@ required-features = ["native-cli"]
 [dependencies]
 proto.workspace = true
 anyhow.workspace = true
+flatbuffers.workspace = true
 jiff.workspace = true
 lib.workspace = true
 log.workspace = true

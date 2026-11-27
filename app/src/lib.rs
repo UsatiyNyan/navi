@@ -5,6 +5,8 @@ mod conductor;
 #[cfg(any(target_arch = "wasm32", feature = "native-cli"))]
 mod platform;
 #[cfg(any(target_arch = "wasm32", feature = "native-cli"))]
+mod synthetic;
+#[cfg(any(target_arch = "wasm32", feature = "native-cli"))]
 mod visualization;
 
 #[cfg(target_arch = "wasm32")]
