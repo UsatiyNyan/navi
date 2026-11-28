@@ -3,6 +3,7 @@ use super::{
     visualization::{data, mesh, transform},
 };
 use lib::{buffer, tea};
+use std::collections::HashMap;
 
 #[derive(Debug)]
 pub(crate) struct BufferPayload {
@@ -41,7 +42,7 @@ impl Resources {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) enum Message {
     Tick { dt: buffer::Duration },
     Scrub { cursor: buffer::Timestamp },
@@ -53,6 +54,7 @@ pub(crate) struct Model {
     pub playback: Playback,
     pub scrubber: Option<buffer::Timestamp>,
     pub scrubber_range: ScrubberRange,
+    pub topics_metadata: TopicsMetadata,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -62,10 +64,10 @@ pub(crate) enum Playback {
     Paused,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Ingested {
     scrubber_range: ScrubberRange,
-    // TODO: other metadata
+    new_topics: TopicsMetadata,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -119,6 +121,38 @@ impl ScrubberRange {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct TopicsMetadata {
+    pub pose: HashMap<buffer::TopicId<data::Pose>, TopicMetadata>,
+    pub pcl: HashMap<buffer::TopicId<data::PointCloud>, TopicMetadata>,
+    pub smesh: HashMap<buffer::TopicId<data::StaticMesh>, TopicMetadata>,
+    pub dmesh: HashMap<buffer::TopicId<data::DynamicMesh>, TopicMetadata>,
+    pub path: HashMap<buffer::TopicId<data::Path>, TopicMetadata>,
+}
+
+impl TopicsMetadata {
+    fn update_from(&mut self, new_topics: TopicsMetadata) {
+        TopicsMetadata::update_one_from(&mut self.pose, new_topics.pose);
+        TopicsMetadata::update_one_from(&mut self.pcl, new_topics.pcl);
+        TopicsMetadata::update_one_from(&mut self.smesh, new_topics.smesh);
+        TopicsMetadata::update_one_from(&mut self.dmesh, new_topics.dmesh);
+        TopicsMetadata::update_one_from(&mut self.path, new_topics.path);
+    }
+    fn update_one_from<D>(
+        a: &mut HashMap<buffer::TopicId<D>, TopicMetadata>,
+        mut b: HashMap<buffer::TopicId<D>, TopicMetadata>,
+    ) {
+        for (k, v) in b.drain() {
+            a.entry(k).or_insert(v);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TopicMetadata {
+    pub enabled: bool,
+}
+
 impl tea::Model<Message> for Model {
     type Ext = platform::IngestExt;
 
@@ -128,6 +162,7 @@ impl tea::Model<Message> for Model {
                 playback: Playback::Live,
                 scrubber: None,
                 scrubber_range: Default::default(),
+                topics_metadata: Default::default(),
             },
             vec![Box::new(|cs: &tea::Capabilities<Message, Self::Ext>| {
                 if let Some(ext) = cs.ext().upgrade() {
@@ -154,6 +189,7 @@ impl tea::Model<Message> for Model {
             Message::SetPlayback(playback) => self.playback = playback,
             Message::Ingested(ingested) => {
                 self.scrubber_range.accum_range(ingested.scrubber_range);
+                self.topics_metadata.update_from(ingested.new_topics);
                 if let Playback::Live = self.playback {
                     self.scrubber = self.scrubber_range.end;
                 }
@@ -238,40 +274,44 @@ pub(crate) fn ingest(
 
         if let Some(poses) = update.poses() {
             for pose in poses {
-                let topic_id = pose.topic_id();
-                let Ok(ts) = timestamp(pose.ts())
-                    .inspect_err(|e| log::error!("ts for topic={topic_id}: {e}"))
+                let Ok((ts, topic_id, tl, metadata)) =
+                    parse_data_for_topic(pose.topic_id(), pose.ts(), &mut resources.pose_topics)
                 else {
                     continue;
                 };
                 result.scrubber_range.accum_ts(ts);
-                let frame_id = resources.tf_store.intern(pose.frame_id());
-                let tf = (pose.rotation(), pose.translation()).into();
-                resources
-                    .pose_topics
-                    .get_or_emplace(topic_id)
-                    .insert(ts, data::Pose { frame_id, tf });
+                if let Some(metadata) = metadata {
+                    result.new_topics.pose.insert(topic_id, metadata);
+                }
+                tl.insert(
+                    ts,
+                    data::Pose {
+                        frame_id: resources.tf_store.intern(pose.frame_id()),
+                        tf: (pose.rotation(), pose.translation()).into(),
+                    },
+                );
             }
         }
 
         if let Some(point_clouds) = update.point_clouds() {
             for point_cloud in point_clouds {
-                let topic_id = point_cloud.topic_id();
-                let Ok(ts) = timestamp(point_cloud.ts())
-                    .inspect_err(|e| log::error!("ts for topic={topic_id}: {e}"))
-                else {
+                let Ok((ts, topic_id, tl, metadata)) = parse_data_for_topic(
+                    point_cloud.topic_id(),
+                    point_cloud.ts(),
+                    &mut resources.pcl_topics,
+                ) else {
                     continue;
                 };
                 result.scrubber_range.accum_ts(ts);
-                let update_type = point_cloud.update_type();
-                let frame_id = resources.tf_store.intern(point_cloud.frame_id());
-                let vertices = point_cloud.vertices().iter().map(Into::into).collect();
-                resources.pcl_topics.get_or_emplace(topic_id).insert(
+                if let Some(metadata) = metadata {
+                    result.new_topics.pcl.insert(topic_id, metadata);
+                }
+                tl.insert(
                     ts,
                     data::PointCloud {
-                        update_type,
-                        frame_id,
-                        vertices,
+                        update_type: point_cloud.update_type(),
+                        frame_id: resources.tf_store.intern(point_cloud.frame_id()),
+                        vertices: point_cloud.vertices().iter().map(Into::into).collect(),
                     },
                 );
             }
@@ -279,23 +319,26 @@ pub(crate) fn ingest(
 
         if let Some(dynamic_meshes) = update.dynamic_meshes() {
             for dynamic_mesh in dynamic_meshes {
-                let topic_id = dynamic_mesh.topic_id();
-                let Ok(ts) = timestamp(dynamic_mesh.ts())
-                    .inspect_err(|e| log::error!("ts for topic={topic_id}: {e}"))
-                else {
+                let Ok((ts, topic_id, tl, metadata)) = parse_data_for_topic(
+                    dynamic_mesh.topic_id(),
+                    dynamic_mesh.ts(),
+                    &mut resources.dmesh_topics,
+                ) else {
                     continue;
                 };
                 result.scrubber_range.accum_ts(ts);
-                let update_type = dynamic_mesh.update_type();
-                let frame_id = resources.tf_store.intern(dynamic_mesh.frame_id());
-                let vertices = dynamic_mesh.vertices().iter().map(Into::into).collect();
-                let indices = dynamic_mesh.indices().iter().collect();
-                resources.dmesh_topics.get_or_emplace(topic_id).insert(
+                if let Some(metadata) = metadata {
+                    result.new_topics.dmesh.insert(topic_id, metadata);
+                }
+                tl.insert(
                     ts,
                     data::DynamicMesh {
-                        update_type,
-                        frame_id,
-                        mesh: mesh::CpuMesh { vertices, indices },
+                        update_type: dynamic_mesh.update_type(),
+                        frame_id: resources.tf_store.intern(dynamic_mesh.frame_id()),
+                        mesh: mesh::CpuMesh {
+                            vertices: dynamic_mesh.vertices().iter().map(Into::into).collect(),
+                            indices: dynamic_mesh.indices().iter().collect(),
+                        },
                     },
                 );
             }
@@ -303,24 +346,26 @@ pub(crate) fn ingest(
 
         if let Some(static_meshes) = update.static_meshes() {
             for static_mesh in static_meshes {
-                let topic_id = static_mesh.topic_id();
-                let Ok(ts) = timestamp(static_mesh.ts())
-                    .inspect_err(|e| log::error!("ts for topic={topic_id}: {e}"))
-                else {
+                let Ok((ts, topic_id, tl, metadata)) = parse_data_for_topic(
+                    static_mesh.topic_id(),
+                    static_mesh.ts(),
+                    &mut resources.smesh_topics,
+                ) else {
                     continue;
                 };
                 result.scrubber_range.accum_ts(ts);
-                let update_type = static_mesh.update_type();
-                let frame_id = resources.tf_store.intern(static_mesh.frame_id());
+                if let Some(metadata) = metadata {
+                    result.new_topics.smesh.insert(topic_id, metadata);
+                }
                 let mesh_id = match resources.mesh_store.entry(static_mesh.mesh_id()) {
                     mesh::MeshEntry::Occupied(entry) => entry.id(),
                     mesh::MeshEntry::Vacant(entry) => entry.reserve(),
                 };
-                resources.smesh_topics.get_or_emplace(topic_id).insert(
+                tl.insert(
                     ts,
                     data::StaticMesh {
-                        update_type,
-                        frame_id,
+                        update_type: static_mesh.update_type(),
+                        frame_id: resources.tf_store.intern(static_mesh.frame_id()),
                         mesh_id,
                         scale: fvec3(static_mesh.scale()),
                         rotation: fquat(static_mesh.rotation()),
@@ -332,28 +377,24 @@ pub(crate) fn ingest(
 
         if let Some(paths) = update.paths() {
             for path in paths {
-                let topic_id = path.topic_id();
-                let Ok(ts) = timestamp(path.ts())
-                    .inspect_err(|e| log::error!("ts for topic={topic_id}: {e}"))
+                let Ok((ts, topic_id, tl, metadata)) =
+                    parse_data_for_topic(path.topic_id(), path.ts(), &mut resources.path_topics)
                 else {
                     continue;
                 };
                 result.scrubber_range.accum_ts(ts);
-                let update_type = path.update_type();
-                let frame_id = resources.tf_store.intern(path.frame_id());
-                let normal = path.normal().map(fvec3).unwrap_or(glam::Vec3::Y); // up is Y
-                let width = path.width();
-                let vertices = path.vertices().iter().map(Into::into).collect();
-                let starts = path.starts().iter().collect();
-                resources.path_topics.get_or_emplace(topic_id).insert(
+                if let Some(metadata) = metadata {
+                    result.new_topics.path.insert(topic_id, metadata);
+                }
+                tl.insert(
                     ts,
                     data::Path {
-                        update_type,
-                        frame_id,
-                        normal,
-                        width,
-                        vertices,
-                        starts,
+                        update_type: path.update_type(),
+                        frame_id: resources.tf_store.intern(path.frame_id()),
+                        normal: path.normal().map(fvec3).unwrap_or(glam::Vec3::Y), // up is Y
+                        width: path.width(),
+                        vertices: path.vertices().iter().map(Into::into).collect(),
+                        starts: path.starts().iter().collect(),
                     },
                 );
             }
@@ -366,4 +407,25 @@ pub(crate) fn ingest(
 fn timestamp(ts: &proto::Time) -> anyhow::Result<buffer::Timestamp> {
     let nsec = i32::try_from(ts.nsec())?;
     Ok(buffer::Timestamp::new(ts.sec(), nsec)?)
+}
+
+fn parse_data_for_topic<'a, D>(
+    topic_id: &'a str,
+    ts: &proto::Time,
+    topic_store: &'a mut buffer::TopicStore<D>,
+) -> anyhow::Result<(
+    buffer::Timestamp,
+    buffer::TopicId<D>,
+    &'a mut buffer::Timeline<D>,
+    Option<TopicMetadata>,
+)> {
+    let ts = timestamp(ts).inspect_err(|e| log::error!("ts for topic={topic_id}: {e}"))?;
+    let (tid, tl, md) = match topic_store.entry(topic_id) {
+        buffer::TopicEntry::Occupied(tid, tl) => (tid, tl, None),
+        buffer::TopicEntry::Vacant(entry) => {
+            let (tid, tl) = entry.emplace();
+            (tid, tl, Some(TopicMetadata { enabled: true }))
+        }
+    };
+    Ok((ts, tid, tl, md))
 }
