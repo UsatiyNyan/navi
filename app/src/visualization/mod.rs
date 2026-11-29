@@ -8,7 +8,7 @@ pub(crate) mod transform;
 mod vertex;
 
 use super::app;
-use lib::render;
+use lib::{buffer, render};
 use mesh::DrawMesh;
 use shader::UseShader;
 use wgpu::{self, util::DeviceExt};
@@ -85,18 +85,19 @@ impl Visualization {
     ) -> anyhow::Result<()> {
         resources.mesh_store.upload(render_handle.device());
 
-        const TRANSFORM_FRAMES: &[transform::GpuTransform] = &[transform::GpuTransform {
-            rotation: [0.0, 0.0, 0.0, 1.0],
-            translation: [0.0, 0.0, 0.0],
-            padding0: 0,
-        }];
-        self.shader.set_transform_frames_buffer(
-            render_handle.device(),
-            render_handle.queue(),
-            TRANSFORM_FRAMES,
-        );
+        let Some(root_frame_id) = resources.tf_store.lookup(&model.root_frame) else {
+            anyhow::bail!("root_frame={} not found", &model.root_frame);
+        };
 
-        let mut frame = match render_handle.begin_frame() {
+        let mut tf_batch = buffer::TransformBatch::new(&resources.tf_store, root_frame_id);
+
+        // TODO: remove
+        let tf_id = tf_batch
+            .request(root_frame_id, buffer::Timestamp::now())
+            .map_err(|e| anyhow::format_err!("{e:?}"))?;
+        assert!(tf_id == 0);
+
+        let mut render_frame = match render_handle.begin_frame() {
             Ok(frame) => frame,
             Err(error) => match error {
                 render::BeginFrameError::Skip => {
@@ -111,31 +112,32 @@ impl Visualization {
         };
 
         {
-            let mut render_pass = frame
-                .encoder
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Render Pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &frame.view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &self.depth_texture.view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(1.0),
-                            store: wgpu::StoreOp::Store,
+            let mut render_pass =
+                render_frame
+                    .encoder
+                    .begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("Render Pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &render_frame.view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &self.depth_texture.view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(1.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
                         }),
-                        stencil_ops: None,
-                    }),
-                    occlusion_query_set: None,
-                    timestamp_writes: None,
-                    multiview_mask: None,
-                });
+                        occlusion_query_set: None,
+                        timestamp_writes: None,
+                        multiview_mask: None,
+                    });
             render_pass.set_shader(&self.shader);
             render_pass.set_vertex_buffer(1, self.scene.instance_buffer.slice(..));
 
@@ -144,7 +146,14 @@ impl Visualization {
             }
         }
 
-        render_handle.end_frame(frame.surface, frame.encoder);
+        let tf_frames: Box<_> = tf_batch.response().iter().map(|x| x.into()).collect();
+        self.shader.set_transform_frames_buffer(
+            render_handle.device(),
+            render_handle.queue(),
+            &tf_frames,
+        );
+
+        render_handle.end_frame(render_frame.surface, render_frame.encoder);
         Ok(())
     }
 

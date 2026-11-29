@@ -55,6 +55,7 @@ pub(crate) struct Model {
     pub scrubber: Option<buffer::Timestamp>,
     pub scrubber_range: ScrubberRange,
     pub topics_metadata: TopicsMetadata,
+    pub root_frame: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -163,6 +164,7 @@ impl tea::Model<Message> for Model {
                 scrubber: None,
                 scrubber_range: Default::default(),
                 topics_metadata: Default::default(),
+                root_frame: "/base_link".into(),
             },
             vec![Box::new(|cs: &tea::Capabilities<Message, Self::Ext>| {
                 if let Some(ext) = cs.ext().upgrade() {
