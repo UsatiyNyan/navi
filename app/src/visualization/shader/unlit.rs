@@ -16,7 +16,8 @@ pub struct Unlit {
 }
 
 impl Unlit {
-    pub fn new(device: &wgpu::Device, handle: &render::Handle, mvp_init: glam::Mat4) -> Self {
+    pub fn new(handle: &render::Handle, mvp_init: glam::Mat4) -> Self {
+        let device = handle.device();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("unlit.wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("./unlit.wgsl").into()),

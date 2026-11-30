@@ -1,4 +1,4 @@
-// @location(4) transation: vec3<f32>,
+// @location(4) translation: vec3<f32>,
 // @location(5) frame: u32,
 // @location(6) rotation: vec4<f32>, // quat
 // @location(7) scale: vec3<f32>,

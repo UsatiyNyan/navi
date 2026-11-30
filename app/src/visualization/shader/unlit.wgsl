@@ -17,7 +17,7 @@ struct VertexInput {
 };
 
 struct InstanceInput {
-    @location(4) transation: vec3<f32>,
+    @location(4) translation: vec3<f32>,
     @location(5) frame: u32,
     @location(6) rotation: vec4<f32>, // quat
     @location(7) scale: vec3<f32>,
@@ -74,7 +74,7 @@ fn vs_main(
 ) -> VertexOutput {
     let frame = s_transform_frames[iin.frame];
     let frame_tf = reconstruct_transform(frame.rotation, vec3<f32>(1.0, 1.0, 1.0), frame.translation);
-    let instance_tf = reconstruct_transform(iin.rotation, iin.scale, iin.transation);
+    let instance_tf = reconstruct_transform(iin.rotation, iin.scale, iin.translation);
 
     var out: VertexOutput;
     out.clip_position = u_mvp * frame_tf * instance_tf * vec4<f32>(vin.position, 1.0);
