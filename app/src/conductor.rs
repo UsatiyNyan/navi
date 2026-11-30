@@ -69,10 +69,7 @@ impl wa::ApplicationHandler<ConductorMessage> for Conductor {
             ConductorMessage::RenderInitialized(handle) => {
                 self.render.initialize(handle);
                 if let Some(gpu_handle) = self.render.gpu_handle() {
-                    self.visualization = Some(visualization::Visualization::new(
-                        gpu_handle,
-                        &mut self.resources,
-                    ));
+                    self.visualization = Some(visualization::Visualization::new(gpu_handle));
                 }
                 self.render.request_redraw();
             }

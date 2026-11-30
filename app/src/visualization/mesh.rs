@@ -3,7 +3,7 @@ use lib::buffer;
 use std::ops::Range;
 use wgpu::{self, util::DeviceExt};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct MeshId(u32);
 
 impl From<MeshId> for u32 {

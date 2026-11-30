@@ -1,3 +1,4 @@
+mod batch;
 mod camera;
 pub(crate) mod data;
 mod instance;
@@ -11,24 +12,16 @@ use super::app;
 use lib::{buffer, render};
 use mesh::DrawMesh;
 use shader::UseShader;
-use wgpu::{self, util::DeviceExt};
-
-struct Scene {
-    mesh_id: mesh::MeshId,
-    instance_buffer: wgpu::Buffer,
-}
 
 pub struct Visualization {
     shader: shader::Unlit,
-    scene: Scene,
-
+    batch_smesh: batch::StaticMesh,
     depth_texture: texture::Texture,
-
     camera: camera::Camera,
 }
 
 impl Visualization {
-    pub fn new(handle: &render::Handle, resources: &mut app::Resources) -> Self {
+    pub fn new(handle: &render::Handle) -> Self {
         let device = handle.device();
         let config = handle.config();
 
@@ -41,37 +34,13 @@ impl Visualization {
             znear: 0.1,
             zfar: 100.0,
         };
-
-        let shader = shader::Unlit::new(device, handle, camera.mvp());
-
-        const INSTANCES: &[instance::Instance] = &[instance::Instance {
-            translation: [0.0, 0.0, 0.0],
-            frame: 0,
-            rotation: [0.0, 0.0, 0.0, 1.0],
-            scale: [1.0, 1.0, 1.0],
-        }];
-
-        let instance_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Instance Buffer"),
-            contents: bytemuck::cast_slice(INSTANCES),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-
-        let mesh_id = match resources.mesh_store.entry("cube") {
-            mesh::MeshEntry::Occupied(entry) => entry.id(),
-            mesh::MeshEntry::Vacant(entry) => entry.reserve(),
-        };
-
-        let scene = Scene {
-            mesh_id,
-            instance_buffer,
-        };
-
+        let shader = shader::Unlit::new(handle, camera.mvp());
+        let batch_smesh = batch::StaticMesh::new(handle);
         let depth_texture = texture::Texture::new_depth_texture(device, config, "Depth Texture");
 
         Self {
             shader,
-            scene,
+            batch_smesh,
             depth_texture,
             camera,
         }
@@ -83,19 +52,48 @@ impl Visualization {
         render_handle: &mut render::Handle,
         resources: &mut app::Resources,
     ) -> anyhow::Result<()> {
-        resources.mesh_store.upload(render_handle.device());
-
         let Some(root_frame_id) = resources.tf_store.lookup(&model.root_frame) else {
             anyhow::bail!("root_frame={} not found", &model.root_frame);
         };
 
+        resources.mesh_store.upload(render_handle.device());
+
+        let ts = buffer::Timestamp::now();
         let mut tf_batch = buffer::TransformBatch::new(&resources.tf_store, root_frame_id);
 
-        // TODO: remove
-        let tf_id = tf_batch
-            .request(root_frame_id, buffer::Timestamp::now())
-            .map_err(|e| anyhow::format_err!("{e:?}"))?;
-        assert!(tf_id == 0);
+        for (topic_id, tl) in resources.smesh_topics.iter() {
+            let topic_metadata = model.topics_metadata.smesh.get(&topic_id);
+            let enabled = topic_metadata.map(|x| x.enabled).unwrap_or(true);
+            if !enabled {
+                continue;
+            }
+            for (item_ts, item) in tl.query_range_from_end(..ts) {
+                if let Ok(tf_id) = tf_batch.request(item.frame_id, ts) {
+                    self.batch_smesh.push(
+                        tf_id,
+                        item.mesh_id,
+                        item.scale,
+                        item.rotation,
+                        item.translation,
+                    );
+                } else {
+                    log::warn!(
+                        "tf={} not found for item at {item_ts}",
+                        resources.tf_store.name(item.frame_id)
+                    );
+                };
+                if item.update_type == proto::UpdateType::Snapshot {
+                    break;
+                }
+            }
+        }
+
+        let tf_frames: Box<_> = tf_batch.response().iter().map(|x| x.into()).collect();
+        self.shader.set_transform_frames_buffer(
+            render_handle.device(),
+            render_handle.queue(),
+            &tf_frames,
+        );
 
         let mut render_frame = match render_handle.begin_frame() {
             Ok(frame) => frame,
@@ -139,19 +137,18 @@ impl Visualization {
                         multiview_mask: None,
                     });
             render_pass.set_shader(&self.shader);
-            render_pass.set_vertex_buffer(1, self.scene.instance_buffer.slice(..));
 
-            if let Some(mesh) = resources.mesh_store.get(self.scene.mesh_id) {
-                render_pass.draw_mesh_instanced(mesh, 0..1);
+            {
+                let (mesh_id_and_range, instance_buffer) = self.batch_smesh.finalize(render_handle);
+                render_pass.set_vertex_buffer(1, instance_buffer.slice(..));
+
+                for (mesh_id, instance_range) in mesh_id_and_range {
+                    if let Some(mesh) = resources.mesh_store.get(*mesh_id) {
+                        render_pass.draw_mesh_instanced(mesh, instance_range.clone());
+                    }
+                }
             }
         }
-
-        let tf_frames: Box<_> = tf_batch.response().iter().map(|x| x.into()).collect();
-        self.shader.set_transform_frames_buffer(
-            render_handle.device(),
-            render_handle.queue(),
-            &tf_frames,
-        );
 
         render_handle.end_frame(render_frame.surface, render_frame.encoder);
         Ok(())
