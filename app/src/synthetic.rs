@@ -52,8 +52,28 @@ const CUBE_INDICES: &[u32] = &[
     23, 21, 20, 23, 22, 21, // bottom face
 ];
 
-pub(crate) fn live(now: buffer::Timestamp) -> [BufferPayload; 2] {
-    [metadata(now), update(now)]
+// update_type test topics, one new message per topic every STEP. Stamped ahead of time:
+// render reads `..now`, so each step shows up when the wall clock reaches it.
+// `.../snapshot` topics replace their data every step (one item visible at a time).
+// `.../incremental` topics send a Snapshot on a cycle's first step, then append.
+// Layout: a wall in the z = 0 plane, left of the cubes, one row per type
+// (from the top: smesh, dmesh, pcl, path), the snapshot column left of the incremental one.
+const STEP: buffer::Duration = buffer::Duration::from_secs(5);
+const CYCLE_STEPS: usize = 4;
+const CYCLES: usize = 15;
+const SNAPSHOT_X: f32 = -2.6;
+const INCREMENTAL_X: f32 = -1.8;
+const SPACING: f32 = 0.2;
+const ROW_SMESH: f32 = 1.0;
+const ROW_DMESH: f32 = 0.4;
+const ROW_PCL: f32 = -0.2;
+const ROW_PATH: f32 = -0.8;
+const PHASE_COLORS: [[u8; 4]; CYCLE_STEPS] = [R, G, B, [255, 255, 0, 255]];
+
+pub(crate) fn live(now: buffer::Timestamp) -> Vec<BufferPayload> {
+    let mut payloads = vec![metadata(now), update(now)];
+    payloads.extend(steps(now));
+    payloads
 }
 
 fn metadata(now: buffer::Timestamp) -> BufferPayload {
@@ -70,7 +90,7 @@ fn metadata(now: buffer::Timestamp) -> BufferPayload {
     );
 
     let mesh_id = fbb.create_string("cube");
-    let vertices = fbb.create_vector(&cube_vertices(glam::Vec3::ZERO));
+    let vertices = fbb.create_vector(&cube_vertices(glam::Vec3::ZERO, 1.0));
     let indices = fbb.create_vector(CUBE_INDICES);
     let cube = proto::StaticMesh::create(
         &mut fbb,
@@ -153,7 +173,7 @@ fn update(now: buffer::Timestamp) -> BufferPayload {
     // vertices carry the placement (no transform fields), beside the static cube
     let topic_id = fbb.create_string("/viz");
     let frame_id = fbb.create_string("/base_link");
-    let vertices = fbb.create_vector(&cube_vertices(glam::vec3(1.5, 0.0, 0.0)));
+    let vertices = fbb.create_vector(&cube_vertices(glam::vec3(1.5, 0.0, 0.0), 1.0));
     let indices = fbb.create_vector(CUBE_INDICES);
     let dynamic_mesh = proto::DynamicMesh::create(
         &mut fbb,
@@ -175,6 +195,198 @@ fn update(now: buffer::Timestamp) -> BufferPayload {
             poses: Some(poses),
             static_meshes: Some(static_meshes),
             dynamic_meshes: Some(dynamic_meshes),
+            ..Default::default()
+        },
+    );
+    finish(fbb, proto::Body::Update, update.as_union_value())
+}
+
+fn steps(start: buffer::Timestamp) -> Vec<BufferPayload> {
+    (0..CYCLES * CYCLE_STEPS)
+        .map(|k| step(start + STEP * k as i32, k % CYCLE_STEPS))
+        .collect()
+}
+
+fn step(now: buffer::Timestamp, phase: usize) -> BufferPayload {
+    let snapshot = proto::UpdateType::Snapshot;
+
+    let mut fbb = FlatBufferBuilder::new();
+
+    let ts = time(now);
+    let identity_f = proto::FQuat::new(0.0, 0.0, 0.0, 1.0);
+    let color = PHASE_COLORS[phase];
+    let appended = if phase == 0 {
+        snapshot
+    } else {
+        proto::UpdateType::Incremental
+    };
+    let offset = SPACING * phase as f32;
+
+    // snapshot: the cube moves right; incremental: a row of cubes grows
+    let static_meshes = [
+        (
+            "/test/smesh/snapshot",
+            snapshot,
+            glam::vec3(SNAPSHOT_X + offset, ROW_SMESH, 0.0),
+        ),
+        (
+            "/test/smesh/incremental",
+            appended,
+            glam::vec3(INCREMENTAL_X + offset, ROW_SMESH, 0.0),
+        ),
+    ]
+    .map(|(topic, update_type, position)| {
+        let topic_id = fbb.create_string(topic);
+        let frame_id = fbb.create_string("/base_link");
+        let mesh_id = fbb.create_string("cube");
+        let scale = proto::FVec3::new(0.15, 0.15, 0.15);
+        let translation = proto::FVec3::new(position.x, position.y, position.z);
+        proto::StaticMeshInstance::create(
+            &mut fbb,
+            &proto::StaticMeshInstanceArgs {
+                ts: Some(&ts),
+                topic_id: Some(topic_id),
+                update_type,
+                frame_id: Some(frame_id),
+                mesh_id: Some(mesh_id),
+                scale: Some(&scale),
+                rotation: Some(&identity_f),
+                translation: Some(&translation),
+            },
+        )
+    });
+    let static_meshes = fbb.create_vector(&static_meshes);
+
+    // snapshot: one cube that grows in place; incremental: a row of cubes grows
+    let dynamic_meshes = [
+        (
+            "/test/dmesh/snapshot",
+            snapshot,
+            glam::vec3(SNAPSHOT_X + 0.3, ROW_DMESH, 0.0),
+            0.05 + 0.05 * phase as f32,
+        ),
+        (
+            "/test/dmesh/incremental",
+            appended,
+            glam::vec3(INCREMENTAL_X + offset, ROW_DMESH, 0.0),
+            0.15,
+        ),
+    ]
+    .map(|(topic, update_type, position, size)| {
+        let topic_id = fbb.create_string(topic);
+        let frame_id = fbb.create_string("/base_link");
+        let vertices = fbb.create_vector(&cube_vertices(position, size));
+        let indices = fbb.create_vector(CUBE_INDICES);
+        proto::DynamicMesh::create(
+            &mut fbb,
+            &proto::DynamicMeshArgs {
+                ts: Some(&ts),
+                topic_id: Some(topic_id),
+                update_type,
+                frame_id: Some(frame_id),
+                vertices: Some(vertices),
+                indices: Some(indices),
+            },
+        )
+    });
+    let dynamic_meshes = fbb.create_vector(&dynamic_meshes);
+
+    // snapshot: one ring whose radius and color change; incremental: columns of points
+    let ring_center = glam::vec3(SNAPSHOT_X + 0.3, ROW_PCL, 0.0);
+    let ring_radius = 0.08 + 0.04 * phase as f32;
+    let ring: Vec<_> = (0..16)
+        .map(|i| {
+            let angle = std::f32::consts::TAU * i as f32 / 16.0;
+            let p = ring_center + ring_radius * glam::vec3(angle.cos(), angle.sin(), 0.0);
+            vertex(p, color)
+        })
+        .collect();
+    let column: Vec<_> = (0..5)
+        .map(|i| {
+            let y = ROW_PCL - 0.1 + 0.05 * i as f32;
+            vertex(glam::vec3(INCREMENTAL_X + offset, y, 0.0), color)
+        })
+        .collect();
+    let point_clouds = [
+        ("/test/pcl/snapshot", snapshot, ring),
+        ("/test/pcl/incremental", appended, column),
+    ]
+    .map(|(topic, update_type, points)| {
+        let topic_id = fbb.create_string(topic);
+        let frame_id = fbb.create_string("/base_link");
+        let vertices = fbb.create_vector(&points);
+        proto::PointCloud::create(
+            &mut fbb,
+            &proto::PointCloudArgs {
+                ts: Some(&ts),
+                topic_id: Some(topic_id),
+                update_type,
+                frame_id: Some(frame_id),
+                vertices: Some(vertices),
+            },
+        )
+    });
+    let point_clouds = fbb.create_vector(&point_clouds);
+
+    // snapshot: two zigzag polylines (`starts` = [0, 5]) whose amplitude changes;
+    // incremental: one segment per step, continuing the previous one
+    let amplitude = 0.03 * (phase + 1) as f32;
+    let zigzag = |y: f32| {
+        (0..5usize).map(move |i| {
+            let sign = if i.is_multiple_of(2) { 1.0 } else { -1.0 };
+            glam::vec3(SNAPSHOT_X + 0.15 * i as f32, y + sign * amplitude, 0.0)
+        })
+    };
+    let zigzags: Vec<_> = zigzag(ROW_PATH + 0.1)
+        .chain(zigzag(ROW_PATH - 0.1))
+        .map(|p| vertex(p, color))
+        .collect();
+    let segment_point = |k: usize| {
+        let sign = if k.is_multiple_of(2) { 1.0 } else { -1.0 };
+        glam::vec3(
+            INCREMENTAL_X + SPACING * k as f32,
+            ROW_PATH + sign * 0.05,
+            0.0,
+        )
+    };
+    let segment = vec![
+        vertex(segment_point(phase), color),
+        vertex(segment_point(phase + 1), color),
+    ];
+    let paths = [
+        ("/test/path/snapshot", snapshot, zigzags, vec![0u32, 5]),
+        ("/test/path/incremental", appended, segment, vec![0]),
+    ]
+    .map(|(topic, update_type, points, starts)| {
+        let topic_id = fbb.create_string(topic);
+        let frame_id = fbb.create_string("/base_link");
+        let vertices = fbb.create_vector(&points);
+        let starts = fbb.create_vector(&starts);
+        // the wall faces +z, so the ribbon lies in it
+        let normal = proto::FVec3::new(0.0, 0.0, 1.0);
+        proto::Path::create(
+            &mut fbb,
+            &proto::PathArgs {
+                ts: Some(&ts),
+                topic_id: Some(topic_id),
+                update_type,
+                frame_id: Some(frame_id),
+                normal: Some(&normal),
+                width: 0.03,
+                vertices: Some(vertices),
+                starts: Some(starts),
+            },
+        )
+    });
+    let paths = fbb.create_vector(&paths);
+
+    let update = proto::Update::create(
+        &mut fbb,
+        &proto::UpdateArgs {
+            static_meshes: Some(static_meshes),
+            dynamic_meshes: Some(dynamic_meshes),
+            point_clouds: Some(point_clouds),
+            paths: Some(paths),
             ..Default::default()
         },
     );
@@ -207,17 +419,18 @@ fn time(ts: buffer::Timestamp) -> proto::Time {
     proto::Time::new(ts.as_second(), nsec)
 }
 
-fn cube_vertices(offset: glam::Vec3) -> Vec<proto::UnlitVertex> {
+fn cube_vertices(offset: glam::Vec3, size: f32) -> Vec<proto::UnlitVertex> {
     CUBE_VERTICES
         .iter()
-        .map(|&(p, [r, g, b, a])| {
-            let p = glam::Vec3::from_array(p) + offset;
-            proto::UnlitVertex::new(
-                &proto::FVec3::new(p.x, p.y, p.z),
-                &proto::Color::new(r, g, b, a),
-            )
-        })
+        .map(|&(p, color)| vertex(glam::Vec3::from_array(p) * size + offset, color))
         .collect()
+}
+
+fn vertex(p: glam::Vec3, [r, g, b, a]: [u8; 4]) -> proto::UnlitVertex {
+    proto::UnlitVertex::new(
+        &proto::FVec3::new(p.x, p.y, p.z),
+        &proto::Color::new(r, g, b, a),
+    )
 }
 
 #[cfg(test)]
@@ -254,5 +467,52 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    // what render draws at the end: newest-first, back to (and including) the last Snapshot
+    fn drawn<D>(
+        store: &buffer::TopicStore<D>,
+        topic: &str,
+        update_type: impl Fn(&D) -> proto::UpdateType,
+    ) -> usize {
+        let tl = store.get(store.lookup(topic).unwrap());
+        let mut count = 0;
+        for (_, item) in tl.query_range_from_end(..) {
+            count += 1;
+            if update_type(item) == proto::UpdateType::Snapshot {
+                break;
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn steps_snapshot_replaces_incremental_appends() {
+        let mut resources = app::Resources::default();
+        for payload in live(buffer::Timestamp::now()) {
+            app::ingest(&mut resources, payload).unwrap();
+        }
+
+        let r = &resources;
+        let s = &r.smesh_topics;
+        let d = &r.dmesh_topics;
+        let p = &r.pcl_topics;
+        let l = &r.path_topics;
+        let every_step = s.get(s.lookup("/test/smesh/snapshot").unwrap());
+        assert_eq!(
+            every_step.query_range_from_end(..).count(),
+            CYCLES * CYCLE_STEPS
+        );
+
+        assert_eq!(drawn(s, "/test/smesh/snapshot", |x| x.update_type), 1);
+        assert_eq!(drawn(d, "/test/dmesh/snapshot", |x| x.update_type), 1);
+        assert_eq!(drawn(p, "/test/pcl/snapshot", |x| x.update_type), 1);
+        assert_eq!(drawn(l, "/test/path/snapshot", |x| x.update_type), 1);
+
+        let n = CYCLE_STEPS;
+        assert_eq!(drawn(s, "/test/smesh/incremental", |x| x.update_type), n);
+        assert_eq!(drawn(d, "/test/dmesh/incremental", |x| x.update_type), n);
+        assert_eq!(drawn(p, "/test/pcl/incremental", |x| x.update_type), n);
+        assert_eq!(drawn(l, "/test/path/incremental", |x| x.update_type), n);
     }
 }
