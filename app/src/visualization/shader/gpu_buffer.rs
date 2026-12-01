@@ -43,6 +43,36 @@ impl<T: bytemuck::Pod> GpuBuffer<T> {
         }
         need_realloc
     }
+    // requires COPY_SRC
+    pub fn extend(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        keep: Option<u64>,
+        data: &[T],
+    ) -> bool {
+        let keep = if let Some(keep) = keep {
+            keep.min(self.len as u64)
+        } else {
+            self.len as u64
+        };
+        let new_len = keep as usize + data.len();
+        let keep_size = keep * size_of::<T>() as u64;
+        let need_realloc = new_len > self.capacity as usize;
+        if need_realloc {
+            self.capacity = new_len.next_power_of_two() as u32;
+            let new_buffer =
+                Self::create_buffer(device, &self.label, self.capacity as usize, self.usage);
+            encoder.copy_buffer_to_buffer(&self.buffer, 0, &new_buffer, 0, keep_size);
+            self.buffer = new_buffer;
+        }
+        if !data.is_empty() {
+            queue.write_buffer(&self.buffer, keep_size, bytemuck::cast_slice(data));
+        }
+        self.len = new_len as u32;
+        need_realloc
+    }
     pub fn len(&self) -> usize {
         self.len as usize
     }

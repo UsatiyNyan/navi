@@ -16,6 +16,7 @@ use shader::UseShader;
 pub struct Visualization {
     shader: shader::Unlit,
     batch_smesh: batch::StaticMesh,
+    batch_dmesh: batch::DynamicMesh,
     depth_texture: texture::Texture,
     camera: camera::Camera,
 }
@@ -36,11 +37,13 @@ impl Visualization {
         };
         let shader = shader::Unlit::new(handle, camera.mvp());
         let batch_smesh = batch::StaticMesh::new(handle);
+        let batch_dmesh = batch::DynamicMesh::new(handle);
         let depth_texture = texture::Texture::new_depth_texture(device, config, "Depth Texture");
 
         Self {
             shader,
             batch_smesh,
+            batch_dmesh,
             depth_texture,
             camera,
         }
@@ -88,6 +91,27 @@ impl Visualization {
             }
         }
 
+        for (topic_id, tl) in resources.dmesh_topics.iter() {
+            let topic_metadata = model.topics_metadata.dmesh.get(&topic_id);
+            let enabled = topic_metadata.map(|x| x.enabled).unwrap_or(true);
+            if !enabled {
+                continue;
+            }
+            for (item_ts, item) in tl.query_range_from_end(..ts) {
+                if let Ok(tf_id) = tf_batch.request(item.frame_id, ts) {
+                    self.batch_dmesh.push(topic_id, *item_ts, tf_id, &item.mesh);
+                } else {
+                    log::warn!(
+                        "tf={} not found for item at {item_ts}",
+                        resources.tf_store.name(item.frame_id)
+                    );
+                };
+                if item.update_type == proto::UpdateType::Snapshot {
+                    break;
+                }
+            }
+        }
+
         let tf_frames: Box<_> = tf_batch.response().iter().map(|x| x.into()).collect();
         self.shader.set_transform_frames_buffer(
             render_handle.device(),
@@ -110,6 +134,10 @@ impl Visualization {
         };
 
         {
+            let batch_smesh = self.batch_smesh.finalize(render_handle);
+            let batch_dmesh = self
+                .batch_dmesh
+                .finalize(render_handle, &mut render_frame.encoder);
             let mut render_pass =
                 render_frame
                     .encoder
@@ -139,12 +167,34 @@ impl Visualization {
             render_pass.set_shader(&self.shader);
 
             {
-                let (mesh_id_and_range, instance_buffer) = self.batch_smesh.finalize(render_handle);
+                let (mesh_id_and_range, instance_buffer) = batch_smesh;
                 render_pass.set_vertex_buffer(1, instance_buffer.slice(..));
 
                 for (mesh_id, instance_range) in mesh_id_and_range {
                     if let Some(mesh) = resources.mesh_store.get(*mesh_id) {
                         render_pass.draw_mesh_instanced(mesh, instance_range.clone());
+                    }
+                }
+            }
+
+            {
+                let batch::DynamicMeshFinalize {
+                    instance_buffer,
+                    vertex_buffer,
+                    index_buffer,
+                    draws,
+                } = batch_dmesh;
+                if !draws.is_empty() {
+                    render_pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+                    render_pass.set_vertex_buffer(1, instance_buffer.slice(..));
+                    render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    for (i, draw) in draws.iter().enumerate() {
+                        let i = i as u32;
+                        render_pass.draw_indexed(
+                            draw.index_range(),
+                            draw.as_base_vertex(),
+                            i..(i + 1),
+                        );
                     }
                 }
             }
