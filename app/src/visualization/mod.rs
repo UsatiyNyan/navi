@@ -59,6 +59,20 @@ impl Visualization {
             anyhow::bail!("root_frame={} not found", &model.root_frame);
         };
 
+        let mut render_frame = match render_handle.begin_frame() {
+            Ok(frame) => frame,
+            Err(error) => match error {
+                render::BeginFrameError::Skip => {
+                    return Ok(());
+                }
+                render::BeginFrameError::Retry => {
+                    render_handle.request_redraw();
+                    return Ok(());
+                }
+                render::BeginFrameError::Lost => anyhow::bail!("Lost render handle"),
+            },
+        };
+
         resources.mesh_store.upload(render_handle.device());
 
         let ts = buffer::Timestamp::now();
@@ -118,20 +132,6 @@ impl Visualization {
             render_handle.queue(),
             &tf_frames,
         );
-
-        let mut render_frame = match render_handle.begin_frame() {
-            Ok(frame) => frame,
-            Err(error) => match error {
-                render::BeginFrameError::Skip => {
-                    return Ok(());
-                }
-                render::BeginFrameError::Retry => {
-                    render_handle.request_redraw();
-                    return Ok(());
-                }
-                render::BeginFrameError::Lost => anyhow::bail!("Lost render handle"),
-            },
-        };
 
         {
             let batch_smesh = self.batch_smesh.finalize(render_handle);
