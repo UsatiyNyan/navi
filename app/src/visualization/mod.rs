@@ -40,7 +40,7 @@ impl Visualization {
             znear: 0.1,
             zfar: 100.0,
         };
-        let shader = shader::Unlit::new(handle, camera.mvp());
+        let shader = shader::Unlit::new(handle);
         let batch_smesh = batch::StaticMesh::new(handle);
         let batch_dmesh = batch::DynamicMesh::new(handle);
         let depth_texture = texture::Texture::new_depth_texture(device, config, "Depth Texture");
@@ -174,8 +174,11 @@ impl Visualization {
             .unwrap_or(buffer::Transform::identity());
         self.camera
             .set_transform(buffer::Transform::compose(follow_tf, model.camera_offset));
-        self.shader
-            .set_mvp(render_handle.queue(), self.camera.mvp());
+        self.shader.set_mvp(
+            render_handle.device(),
+            render_handle.queue(),
+            self.camera.mvp(),
+        );
 
         let gpu_tf_frames: Box<_> = tf_frames.iter().map(|x| x.into()).collect();
         self.shader.set_transform_frames_buffer(
@@ -260,7 +263,8 @@ impl Visualization {
         self.depth_texture =
             texture::Texture::new_depth_texture(handle.device(), handle.config(), "Depth Texture");
         self.camera.aspect = aspect_from_config(handle.config());
-        self.shader.set_mvp(handle.queue(), self.camera.mvp());
+        self.shader
+            .set_mvp(handle.device(), handle.queue(), self.camera.mvp());
     }
 }
 

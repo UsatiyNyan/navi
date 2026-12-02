@@ -113,6 +113,7 @@ impl GpuBinding {
     pub fn new(
         device: &wgpu::Device,
         label: &str,
+        binding_type: wgpu::BufferBindingType,
         binding: u32,
         resource: wgpu::BindingResource,
     ) -> Self {
@@ -121,7 +122,7 @@ impl GpuBinding {
                 binding,
                 visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    ty: binding_type,
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },
@@ -175,19 +176,34 @@ pub struct GpuBufferWithBinding<T> {
 }
 
 impl<T: bytemuck::Pod> GpuBufferWithBinding<T> {
-    pub fn new(device: &wgpu::Device, label: &str, binding: u32) -> Self {
-        Self::with_capacity(device, label, binding, 1)
+    pub fn new(
+        device: &wgpu::Device,
+        label: &str,
+        usage: wgpu::BufferUsages,
+        binding: u32,
+    ) -> Self {
+        Self::with_capacity(device, label, usage, binding, 1)
     }
-    pub fn with_capacity(device: &wgpu::Device, label: &str, binding: u32, capacity: u32) -> Self {
-        let buffer = GpuBuffer::with_capacity(
-            device,
-            &format!("{} Buffer", label),
-            wgpu::BufferUsages::STORAGE,
-            capacity,
-        );
+    pub fn with_capacity(
+        device: &wgpu::Device,
+        label: &str,
+        usage: wgpu::BufferUsages,
+        binding: u32,
+        capacity: u32,
+    ) -> Self {
+        let buffer =
+            GpuBuffer::with_capacity(device, &format!("{} Buffer", label), usage, capacity);
+        let binding_type = if usage.intersects(wgpu::BufferUsages::STORAGE) {
+            wgpu::BufferBindingType::Storage { read_only: true }
+        } else if usage.intersects(wgpu::BufferUsages::UNIFORM) {
+            wgpu::BufferBindingType::Uniform
+        } else {
+            todo!()
+        };
         let binding = GpuBinding::new(
             device,
             &format!("{} Binding", label),
+            binding_type,
             binding,
             buffer.resource(),
         );

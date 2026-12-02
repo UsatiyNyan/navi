@@ -4,63 +4,36 @@ use crate::visualization::{
     vertex::{self, Vertex},
 };
 use lib::render;
-use wgpu::{self, util::DeviceExt};
 
 pub struct Unlit {
     render_pipeline: wgpu::RenderPipeline,
 
     transform_frames_buffer: GpuBufferWithBinding<transform::GpuTransform>,
-
-    mvp_buffer: wgpu::Buffer,
-    mvp_bind_group: wgpu::BindGroup,
+    mvp_buffer: GpuBufferWithBinding<glam::Mat4>,
 }
 
 impl Unlit {
-    pub fn new(handle: &render::Handle, mvp_init: glam::Mat4) -> Self {
+    pub fn new(handle: &render::Handle) -> Self {
         let device = handle.device();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("unlit.wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("./unlit.wgsl").into()),
         });
-        let transform_frames_buffer =
-            GpuBufferWithBinding::<transform::GpuTransform>::new(device, "Tranform Frames", 0);
-
-        // vvv mvp
-        let mvp_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("MVP Buffer"),
-            contents: bytemuck::cast_slice(&[mvp_init]),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-        let mvp_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-                label: Some("MVP Bind Group Layout"),
-            });
-        let mvp_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            layout: &mvp_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: mvp_buffer.as_entire_binding(),
-            }],
-            label: Some("MVP Bind Group"),
-        });
-        // ^^^ mvp
+        let transform_frames_buffer = GpuBufferWithBinding::<transform::GpuTransform>::new(
+            device,
+            "Tranform Frames",
+            wgpu::BufferUsages::STORAGE,
+            0,
+        );
+        let mvp_buffer =
+            GpuBufferWithBinding::<glam::Mat4>::new(device, "MVP", wgpu::BufferUsages::UNIFORM, 0);
 
         let render_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Render Pipeline Layout"),
                 bind_group_layouts: &[
                     Some(transform_frames_buffer.binding().bind_group_layout()),
-                    Some(&mvp_bind_group_layout),
+                    Some(mvp_buffer.binding().bind_group_layout()),
                 ],
                 immediate_size: 0,
             });
@@ -117,12 +90,11 @@ impl Unlit {
             render_pipeline,
             transform_frames_buffer,
             mvp_buffer,
-            mvp_bind_group,
         }
     }
 
-    pub fn set_mvp(&mut self, queue: &wgpu::Queue, mvp: glam::Mat4) {
-        queue.write_buffer(&self.mvp_buffer, 0, bytemuck::cast_slice(&[mvp]));
+    pub fn set_mvp(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mvp: glam::Mat4) {
+        self.mvp_buffer.write(device, queue, &[mvp]);
     }
 
     pub fn set_transform_frames_buffer(
@@ -143,6 +115,6 @@ impl Shader for Unlit {
 
     fn bind_groups(&self, render_pass: &mut wgpu::RenderPass) {
         render_pass.set_bind_group(0, self.transform_frames_buffer.binding().bind_group(), &[]);
-        render_pass.set_bind_group(1, &self.mvp_bind_group, &[]);
+        render_pass.set_bind_group(1, self.mvp_buffer.binding().bind_group(), &[]);
     }
 }
