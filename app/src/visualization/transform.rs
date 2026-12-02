@@ -22,6 +22,12 @@ pub struct Transform {
     pub translation: glam::DVec3,
 }
 
+impl Transform {
+    pub fn apply_to_dvec3(&self, dvec3: glam::DVec3) -> glam::DVec3 {
+        (self.rotation * dvec3) + self.translation
+    }
+}
+
 impl From<(&proto::DQuat, &proto::DVec3)> for Transform {
     fn from(value: (&proto::DQuat, &proto::DVec3)) -> Self {
         let (rot, tr) = value;
@@ -52,7 +58,7 @@ impl lib::buffer::Transform for Transform {
     fn compose(parent: Self, child: Self) -> Self {
         Self {
             rotation: (parent.rotation * child.rotation).normalize(),
-            translation: (parent.rotation * child.translation) + parent.translation,
+            translation: parent.apply_to_dvec3(child.translation),
         }
     }
     fn inverse(self) -> Self {

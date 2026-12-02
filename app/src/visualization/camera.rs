@@ -1,3 +1,5 @@
+use super::transform;
+
 pub struct Camera {
     pub eye: glam::Vec3,
     pub target: glam::Vec3,
@@ -20,5 +22,10 @@ impl Camera {
         let view = glam::camera::rh::view::look_at_mat4(self.eye, self.target, self.up);
         let proj = perspective(self.fovy, self.aspect, self.znear, self.zfar);
         proj * view
+    }
+
+    pub fn set_transform(&mut self, tf: transform::Transform) {
+        self.eye = tf.translation.as_vec3();
+        self.target = tf.apply_to_dvec3(glam::DVec3::Z).as_vec3();
     }
 }
