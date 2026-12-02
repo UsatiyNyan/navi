@@ -5,26 +5,15 @@ Open action items, then designs for planned work. How things work today is in
 
 ## Render
 
-- [ ] Render at the cursor: `ts = model.scrubber` (fallback `Timestamp::now()` while it's
-      `None`) instead of always `Timestamp::now()`. Until then, scrubbing doesn't change
-      what's drawn. `at = stamp | cursor` comes with `frame_time` (Model / settings).
-- [ ] Missing root frame: `render()` bails before `begin_frame`, so nothing is presented
-      (not even the clear), and the conductor logs an error on every redraw until the
-      frame arrives. Instead, clear and present an empty frame (later: a hint), and log
-      once.
-- [x] Missing TF: warn once per frame name (e.g. a `HashSet<FrameId>` on `Visualization`,
-      cleared when the TF shows up), not on every frame for every item.
+- [ ] Missing root frame or cursor (`model.scrubber` is `None` until the first
+      `Ingested`): `render()` bails before `begin_frame`, so nothing is presented (not
+      even the clear), and the conductor logs an error on every redraw. Instead, clear
+      and present an empty frame (later: a hint), and log once.
 - [ ] Streamed geometry, left: point clouds and paths (ingested, not drawn). Steps below.
 - [ ] Materials (`GpuMesh` has none; an enum over vertex layouts at the mesh level, so one
       `MeshStore` keeps one interner).
 
 Next, in this order (designs in "Planned: paths and point clouds"):
-- [ ] Follow pose: `Model` gets `follow: Vec<TopicId<data::Pose>>` (or `Option` to start).
-      In `render()`, after `tf_batch` is built: per followed topic, `query_last(ts)` (poses
-      are snapshot-only), `tf_batch.request(pose.frame_id, ts)`, then
-      `Transform::compose(response[slot], pose.tf)` in f64. Point the camera at the
-      centroid, keeping `eye - target` (translation only; following yaw is a setting for
-      later). `set_mvp` runs every frame, not only in `resize`.
 - [ ] Draw poses: a built-in axes mesh registered in `MeshStore` at startup, plus one
       `batch::StaticMesh` instance per pose. No new pipeline.
 - [ ] `FrameBindings` on `Visualization`: move the TF frames buffer and the MVP buffer
@@ -47,7 +36,6 @@ snap and picking, in that order (open questions 2–5 in [ARCHITECTURE.md](ARCHI
       radians (45 rad ≈ a 58° view). Use `45f32.to_radians()`.
 - [ ] Pointer drag → orbit around `target`.
 - [ ] Keyboard movement.
-- [ ] `set_mvp` every frame once the camera moves (today only in `resize`).
 
 ## Sources & ingest
 
@@ -56,10 +44,9 @@ snap and picking, in that order (open questions 2–5 in [ARCHITECTURE.md](ARCHI
       `setTimeout` on wasm) that emits `Tick` while `Playing` (and while `Live`, if
       sources stay quiet).
 - [ ] Synthetic source on that timer: today `synthetic::live` ingests everything once at
-      init, with the update_type test steps stamped ahead of time (`now + k·5s`). They
-      only show up on a redraw after their stamp (nothing triggers one until the clock
-      exists; a resize does). Once render uses the cursor, pre-stamping breaks: `Live`
-      jumps to the last stamp. Send each step when it's due instead.
+      init, with the update_type test steps stamped ahead of time (`now + k·5s`). `Live`
+      puts the cursor on the last stamp, so only the final step of the last cycle shows.
+      Send each step when it's due instead.
 - [ ] `conductor.rs`: a failed ingest is only logged; also tell `tea` with a message.
 - [ ] Log switch resets everything: `Resources::default()` (all stores + `MeshStore`), the
       scrubber range, and `Model::topics_metadata` (ids restart at 0, so old entries
@@ -187,3 +174,15 @@ Pays off only for sparse logs, slow playback and `Paused`.
 - Ids are in arrival order; UI lists sort by name at display time only. The topic list is
   built from `Resources` at draw time (names via `store.name(id)`, settings from `Model` by
   id).
+
+---
+
+## Completed
+
+- [x] Render at the cursor: `ts = model.scrubber`; topics are queried with `..=ts`, since
+      in `Live` the cursor sits exactly on the newest stamp.
+- [x] Missing TF: warned once per frame name (`RenderHelper` on `Visualization`), and
+      again if a frame that resolved goes missing later.
+- [x] Follow pose: `Model::follow_topic: Option<TopicId<Pose>>`. The camera is
+      `root←pose ∘ camera_offset` (the offset lives in the pose frame), or `camera_offset`
+      from the root when nothing is followed; `set_mvp` runs every frame.
