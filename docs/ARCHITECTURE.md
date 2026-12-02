@@ -213,6 +213,20 @@ through `update`.
 - wgpu 30 panics on empty buffer slices, so empty batches and index-less meshes are
   skipped.
 
+### Camera and world up ([camera.rs](../app/src/visualization/camera.rs))
+
+- **The camera's pose uses glam's right-handed view convention: `−Z` forward, `Y` up in
+  the camera frame.** The pose is the inverse of the view matrix, so a rotation in
+  `camera_offset` means the same as in view space, with no conversion.
+- **World up is a viewer setting (`Model::world_up`), not a data conversion.** Transforms
+  are relative, so a publisher's tree (ROS `Z`-up or `Y`-up) is stored and rendered as
+  sent. Only what assumes an up depends on it: the camera's `up`, a path's default normal
+  (stored as `None` at ingest, resolved at render, so ingest doesn't need the Model) and
+  the default camera offset. One up per session; the publisher will declare it in
+  `LogMetadata`.
+- **The camera follows** `root←pose ∘ camera_offset`, or `camera_offset` alone from the
+  root when nothing is followed.
+
 ### Batches ([batch.rs](../app/src/visualization/batch.rs))
 
 - **Static meshes: sort by mesh id, not dense buckets.** No `reserve(mesh_count)`, cost
@@ -261,6 +275,10 @@ policies, payload and transform math types, shaders, batches.
   rebinds and GC; below ~100k visible vertices re-copying is noise.
 - **Appending dmesh data at the tail**: needs per-topic buffers and oldest-first packing,
   for a gain only on long `Incremental` chains.
+- **Converting publisher data to the viewer's axis convention at ingest**: a change of
+  basis is `C·T·C⁻¹` per edge and `C·v` per vertex, across every type and field;
+  per-vertex cost, easy to get wrong, and stored values stop matching the wire. A world-up
+  setting does the job (see "Camera and world up").
 - **Expanding paths into triangles on the CPU**: multiplies stored and uploaded data and
   bakes in the width.
 

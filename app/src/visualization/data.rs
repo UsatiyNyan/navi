@@ -30,7 +30,7 @@ pub struct DynamicMesh {
 pub struct Path {
     pub update_type: proto::UpdateType,
     pub frame_id: buffer::FrameId,
-    pub normal: glam::Vec3,
+    pub normal: Option<glam::Vec3>,
     pub width: f32,
     pub vertices: Box<[vertex::UnlitVertex]>,
     pub starts: Box<[u32]>,

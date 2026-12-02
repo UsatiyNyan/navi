@@ -85,6 +85,12 @@ snap and picking, in that order (open questions 2–5 in [ARCHITECTURE.md](ARCHI
       instead of `or_insert`, which hides a reset that didn't clear the table.
 - [ ] `root_frame` (hardcoded `/base_link`) becomes a setting, plus
       `frame_time: FrameTime { Sample, Cursor }`.
+- [ ] World up: `Model::world_up` exists, but nothing reads it yet.
+  - [ ] camera `up` from `world_up` (hardcoded `Vec3::Y` in `Visualization::new`)
+  - [ ] default `camera_offset` from `world_up` ("behind and above" assumes `Y` up)
+  - [ ] path normal: resolve `Path.normal: None` to `world_up` at render
+  - [ ] publisher declares it: append an up field to `LogMetadata` in `navi.fbs`, and
+        `Ingested` carries it to the Model
 
 ## UI chrome
 

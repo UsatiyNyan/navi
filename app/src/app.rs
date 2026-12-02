@@ -58,6 +58,7 @@ pub(crate) struct Model {
     pub root_frame: String,
     pub follow_topic: Option<buffer::TopicId<data::Pose>>,
     pub camera_offset: transform::Transform,
+    pub world_up: glam::Vec3,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -163,7 +164,7 @@ impl tea::Model<Message> for Model {
         let ts = buffer::Timestamp::now();
         (
             Self {
-                playback: Playback::Live,
+                playback: Playback::Paused,
                 scrubber: Some(ts),
                 scrubber_range: Default::default(),
                 topics_metadata: Default::default(),
@@ -180,6 +181,7 @@ impl tea::Model<Message> for Model {
                         translation: eye,
                     }
                 },
+                world_up: glam::Vec3::Y,
             },
             vec![Box::new(
                 move |cs: &tea::Capabilities<Message, Self::Ext>| {
@@ -410,7 +412,7 @@ pub(crate) fn ingest(
                     data::Path {
                         update_type: path.update_type(),
                         frame_id: resources.tf_store.intern(path.frame_id()),
-                        normal: path.normal().map(fvec3).unwrap_or(glam::Vec3::Y), // up is Y
+                        normal: path.normal().map(fvec3),
                         width: path.width(),
                         vertices: path.vertices().iter().map(Into::into).collect(),
                         starts: path.starts().iter().collect(),
