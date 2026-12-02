@@ -187,6 +187,9 @@ through `update`.
   uploads.
 - **Render drains the pending CPU meshes**, so the CPU copy is freed after upload.
   Re-sent metadata re-uploads (last wins).
+- **Built-in meshes live in the same store**: `Visualization::new` registers the pose
+  gizmo there, so poses draw through the static mesh batch with no extra pipeline. Their
+  ids use the reserved prefix `navi_internal/`, so publisher `mesh_id`s can't take them.
 - Only device loss drops GPU buffers. Topics and tf rebuild from the CPU stores; static
   meshes would need a re-request from the publisher (not in the protocol yet).
 
@@ -323,7 +326,7 @@ real subsystems off it.**
 | 3 | Effects + a fake source | effects done; the synthetic source runs once at init (no timer yet) |
 | 4 | First geometry with a real VP matrix | done |
 | 5 | Camera as control state: orbit, then fly, then fly→orbit + picking | not started |
-| 6 | Time-indexed buffer layer, ingest, rendering at the cursor | stores, ingest, transforms, static + dynamic meshes, cursor, follow pose done; drawing poses, point clouds, paths, eviction open |
+| 6 | Time-indexed buffer layer, ingest, rendering at the cursor | stores, ingest, transforms, static + dynamic meshes, cursor, follow pose, pose gizmos done; point clouds, paths, eviction open |
 | 7 | UI chrome: `Element` tree over the viewport | not started |
 
 Camera sub-order: single-mode orbit → both modes in isolation → orbit→fly → fly→orbit

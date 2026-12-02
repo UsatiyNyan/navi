@@ -45,7 +45,7 @@ impl Visualization {
         let batch_dmesh = batch::DynamicMesh::new(handle);
         let depth_texture = texture::Texture::new_depth_texture(device, config, "Depth Texture");
 
-        let gizmo_mesh_id = match resources.mesh_store.entry("gizmo") {
+        let gizmo_mesh_id = match resources.mesh_store.entry("navi_internal/gizmo") {
             mesh::MeshEntry::Occupied(entry) => entry.id(),
             mesh::MeshEntry::Vacant(entry) => entry.insert(synthetic::gizmo_mesh(0.5, 0.05)),
         };

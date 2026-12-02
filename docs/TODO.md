@@ -14,8 +14,6 @@ Open action items, then designs for planned work. How things work today is in
       `MeshStore` keeps one interner).
 
 Next, in this order (designs in "Planned: paths and point clouds"):
-- [ ] Draw poses: a built-in axes mesh registered in `MeshStore` at startup, plus one
-      `batch::StaticMesh` instance per pose. No new pipeline.
 - [ ] `FrameBindings` on `Visualization`: move the TF frames buffer and the MVP buffer
       and bind group out of `Unlit`, with their two `BindGroupLayout`s. Every pipeline is
       built from those layouts; the pass sets groups 0 and 1 once, then switches
@@ -186,3 +184,8 @@ Pays off only for sparse logs, slow playback and `Paused`.
 - [x] Follow pose: `Model::follow_topic: Option<TopicId<Pose>>`. The camera is
       `root←pose ∘ camera_offset` (the offset lives in the pose frame), or `camera_offset`
       from the root when nothing is followed; `set_mvp` runs every frame.
+- [x] Draw poses: `Visualization::new` registers the built-in axes mesh
+      (`synthetic::gizmo_mesh`) in `MeshStore`; each enabled pose topic draws its
+      `query_last(ts)` sample as one `batch::StaticMesh` instance of it. No new pipeline.
+- [x] Built-in mesh ids use the reserved prefix `navi_internal/` (the gizmo is
+      `navi_internal/gizmo`), so they don't collide with publisher `mesh_id`s.
