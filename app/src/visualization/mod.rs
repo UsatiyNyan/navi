@@ -12,6 +12,7 @@ use super::app;
 use lib::{buffer, render};
 use mesh::DrawMesh;
 use shader::UseShader;
+use std::collections::HashSet;
 
 pub struct Visualization {
     shader: shader::Unlit,
@@ -19,6 +20,7 @@ pub struct Visualization {
     batch_dmesh: batch::DynamicMesh,
     depth_texture: texture::Texture,
     camera: camera::Camera,
+    helper: RenderHelper,
 }
 
 impl Visualization {
@@ -46,6 +48,7 @@ impl Visualization {
             batch_dmesh,
             depth_texture,
             camera,
+            helper: Default::default(),
         }
     }
 
@@ -77,6 +80,7 @@ impl Visualization {
 
         let ts = buffer::Timestamp::now();
         let mut tf_batch = buffer::TransformBatch::new(&resources.tf_store, root_frame_id);
+        let mut helper = RenderHelper::default();
 
         for (topic_id, tl) in resources.smesh_topics.iter() {
             let topic_metadata = model.topics_metadata.smesh.get(&topic_id);
@@ -84,8 +88,12 @@ impl Visualization {
             if !enabled {
                 continue;
             }
-            for (item_ts, item) in tl.query_range_from_end(..ts) {
-                if let Ok(tf_id) = tf_batch.request(item.frame_id, ts) {
+            for (_item_ts, item) in tl.query_range_from_end(..ts) {
+                // TODO: use item_ts, but it might create huge tf buffers
+                if let Some(tf_id) =
+                    self.helper
+                        .request_tf(&resources.tf_store, &mut tf_batch, item.frame_id, ts)
+                {
                     self.batch_smesh.push(
                         tf_id,
                         item.mesh_id,
@@ -93,12 +101,7 @@ impl Visualization {
                         item.rotation,
                         item.translation,
                     );
-                } else {
-                    log::warn!(
-                        "tf={} not found for item at {item_ts}",
-                        resources.tf_store.name(item.frame_id)
-                    );
-                };
+                }
                 if item.update_type == proto::UpdateType::Snapshot {
                     break;
                 }
@@ -112,13 +115,11 @@ impl Visualization {
                 continue;
             }
             for (item_ts, item) in tl.query_range_from_end(..ts) {
-                if let Ok(tf_id) = tf_batch.request(item.frame_id, ts) {
+                if let Some(tf_id) =
+                    self.helper
+                        .request_tf(&resources.tf_store, &mut tf_batch, item.frame_id, ts)
+                {
                     self.batch_dmesh.push(topic_id, *item_ts, tf_id, &item.mesh);
-                } else {
-                    log::warn!(
-                        "tf={} not found for item at {item_ts}",
-                        resources.tf_store.name(item.frame_id)
-                    );
                 };
                 if item.update_type == proto::UpdateType::Snapshot {
                     break;
@@ -215,4 +216,30 @@ impl Visualization {
 
 fn aspect_from_config(config: &wgpu::SurfaceConfiguration) -> f32 {
     config.width as f32 / config.height as f32
+}
+
+#[derive(Default)]
+struct RenderHelper {
+    missing_transform_frames: HashSet<buffer::FrameId>,
+}
+
+impl RenderHelper {
+    pub fn request_tf<'a>(
+        &mut self,
+        tf_store: &buffer::TransformStore<transform::Transform>,
+        tf_batch: &mut buffer::TransformBatch<'a, transform::Transform>,
+        frame_id: buffer::FrameId,
+        ts: buffer::Timestamp,
+    ) -> Option<u32> {
+        if let Ok(tf_id) = tf_batch.request(frame_id, ts) {
+            self.missing_transform_frames.remove(&frame_id);
+            Some(tf_id)
+        } else {
+            if self.missing_transform_frames.insert(frame_id) {
+                let frame_name = tf_store.name(frame_id);
+                log::warn!("tf={frame_name} not found for item at {ts}",);
+            }
+            None
+        }
+    }
 }

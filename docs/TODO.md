@@ -12,7 +12,7 @@ Open action items, then designs for planned work. How things work today is in
       (not even the clear), and the conductor logs an error on every redraw until the
       frame arrives. Instead, clear and present an empty frame (later: a hint), and log
       once.
-- [ ] Missing TF: warn once per frame name (e.g. a `HashSet<FrameId>` on `Visualization`,
+- [x] Missing TF: warn once per frame name (e.g. a `HashSet<FrameId>` on `Visualization`,
       cleared when the TF shows up), not on every frame for every item.
 - [ ] Streamed geometry, left: point clouds and paths (ingested, not drawn). Steps below.
 - [ ] Materials (`GpuMesh` has none; an enum over vertex layouts at the mesh level, so one
@@ -127,6 +127,8 @@ snap and picking, in that order (open questions 2–5 in [ARCHITECTURE.md](ARCHI
       skip the CPU copy. Arenas / ring buffers for VB/IB (TODO at the top of `batch.rs`)
       only if profiling asks.
 - [ ] Extrapolation past the last tf sample (we hold instead), max age for stale edges.
+  - [ ] Extrapolate transforms
+  - [ ] Extrapolate and interpolate poses
 - [ ] Hiding `TopicId::from(u32)` / `FrameId::from(u32)` behind a sealed trait.
 
 ---
