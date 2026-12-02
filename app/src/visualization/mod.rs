@@ -61,6 +61,9 @@ impl Visualization {
         let Some(root_frame_id) = resources.tf_store.lookup(&model.root_frame) else {
             anyhow::bail!("root_frame={} not found", &model.root_frame);
         };
+        let Some(ts) = model.scrubber else {
+            anyhow::bail!("no timestamp");
+        };
 
         let mut render_frame = match render_handle.begin_frame() {
             Ok(frame) => frame,
@@ -78,7 +81,6 @@ impl Visualization {
 
         resources.mesh_store.upload(render_handle.device());
 
-        let ts = buffer::Timestamp::now();
         let mut tf_batch = buffer::TransformBatch::new(&resources.tf_store, root_frame_id);
         let mut helper = RenderHelper::default();
 
@@ -88,7 +90,7 @@ impl Visualization {
             if !enabled {
                 continue;
             }
-            for (_item_ts, item) in tl.query_range_from_end(..ts) {
+            for (_item_ts, item) in tl.query_range_from_end(..=ts) {
                 // TODO: use item_ts, but it might create huge tf buffers
                 if let Some(tf_id) =
                     self.helper
@@ -114,7 +116,7 @@ impl Visualization {
             if !enabled {
                 continue;
             }
-            for (item_ts, item) in tl.query_range_from_end(..ts) {
+            for (item_ts, item) in tl.query_range_from_end(..=ts) {
                 if let Some(tf_id) =
                     self.helper
                         .request_tf(&resources.tf_store, &mut tf_batch, item.frame_id, ts)

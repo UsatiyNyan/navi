@@ -158,21 +158,26 @@ impl tea::Model<Message> for Model {
     type Ext = platform::IngestExt;
 
     fn init() -> (Self, tea::Effects<Message, Self::Ext>) {
+        let ts = buffer::Timestamp::now();
         (
             Self {
                 playback: Playback::Live,
-                scrubber: None,
+                scrubber: Some(ts),
                 scrubber_range: Default::default(),
                 topics_metadata: Default::default(),
                 root_frame: "/base_link".into(),
+                follow_topic: None,
+                camera_offset: buffer::Transform::identity(),
             },
-            vec![Box::new(|cs: &tea::Capabilities<Message, Self::Ext>| {
-                if let Some(ext) = cs.ext().upgrade() {
-                    for payload in synthetic::live(buffer::Timestamp::now()) {
-                        ext.ingest(payload);
+            vec![Box::new(
+                move |cs: &tea::Capabilities<Message, Self::Ext>| {
+                    if let Some(ext) = cs.ext().upgrade() {
+                        for payload in synthetic::live(ts) {
+                            ext.ingest(payload);
+                        }
                     }
-                }
-            })],
+                },
+            )],
         )
     }
 
