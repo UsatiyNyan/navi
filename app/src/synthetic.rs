@@ -2,6 +2,7 @@
 // Body is a union, so metadata and update are two envelopes; send metadata first.
 
 use super::app::BufferPayload;
+use super::visualization::mesh;
 use flatbuffers::{FlatBufferBuilder, UnionWIPOffset, WIPOffset};
 use lib::buffer;
 
@@ -426,6 +427,35 @@ fn cube_vertices(offset: glam::Vec3, size: f32) -> Vec<proto::UnlitVertex> {
         .collect()
 }
 
+// axes gizmo: X red, Y green, Z blue, each a box `length` long and `thickness` thick.
+// The X box covers the origin and Y, Z start at its faces, so no faces overlap (no z-fighting).
+// Boxes are the cube scaled per axis (positive scale keeps CUBE_INDICES' outward winding).
+pub(crate) fn gizmo_mesh(length: f32, thickness: f32) -> mesh::CpuMesh {
+    let half = thickness / 2.0;
+    let axes = [
+        (glam::Vec3::X, R, -half),
+        (glam::Vec3::Y, G, half),
+        (glam::Vec3::Z, B, half),
+    ];
+    let mut vertices = Vec::with_capacity(axes.len() * CUBE_VERTICES.len());
+    let mut indices = Vec::with_capacity(axes.len() * CUBE_INDICES.len());
+    for (axis, color, start) in axes {
+        let size = axis * (length - start) + (glam::Vec3::ONE - axis) * thickness;
+        let center = axis * (start + length) / 2.0;
+        let base = vertices.len() as u32;
+        vertices.extend(
+            CUBE_VERTICES
+                .iter()
+                .map(|&(p, _)| vertex(glam::Vec3::from_array(p) * size + center, color)),
+        );
+        indices.extend(CUBE_INDICES.iter().map(|i| base + i));
+    }
+    mesh::CpuMesh {
+        vertices: vertices.iter().map(Into::into).collect(),
+        indices: indices.into(),
+    }
+}
+
 fn vertex(p: glam::Vec3, [r, g, b, a]: [u8; 4]) -> proto::UnlitVertex {
     proto::UnlitVertex::new(
         &proto::FVec3::new(p.x, p.y, p.z),
@@ -514,5 +544,38 @@ mod tests {
         assert_eq!(drawn(d, "/test/dmesh/incremental", |x| x.update_type), n);
         assert_eq!(drawn(p, "/test/pcl/incremental", |x| x.update_type), n);
         assert_eq!(drawn(l, "/test/path/incremental", |x| x.update_type), n);
+    }
+
+    #[test]
+    fn gizmo_boxes_span_their_axes() {
+        let (length, thickness) = (1.0, 0.1);
+        let mesh::CpuMesh { vertices, indices } = gizmo_mesh(length, thickness);
+        assert_eq!(vertices.len(), 3 * CUBE_VERTICES.len());
+        assert_eq!(indices.len(), 3 * CUBE_INDICES.len());
+        assert!(indices.iter().all(|&i| (i as usize) < vertices.len()));
+
+        let half = thickness / 2.0;
+        let starts = [-half, half, half]; // X covers the origin, Y and Z start at its faces
+        for (axis, chunk) in vertices.chunks(CUBE_VERTICES.len()).enumerate() {
+            let positions: Vec<glam::Vec3> = chunk
+                .iter()
+                .map(|v| glam::Vec3::from_array(v.position))
+                .collect();
+            let min = positions
+                .iter()
+                .fold(glam::Vec3::INFINITY, |a, &p| a.min(p));
+            let max = positions
+                .iter()
+                .fold(glam::Vec3::NEG_INFINITY, |a, &p| a.max(p));
+            for other in 0..3 {
+                let (lo, hi) = if other == axis {
+                    (starts[axis], length)
+                } else {
+                    (-half, half)
+                };
+                assert!((min[other] - lo).abs() < 1e-6, "axis {axis} min[{other}]");
+                assert!((max[other] - hi).abs() < 1e-6, "axis {axis} max[{other}]");
+            }
+        }
     }
 }

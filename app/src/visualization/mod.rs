@@ -8,6 +8,8 @@ mod texture;
 pub(crate) mod transform;
 mod vertex;
 
+use crate::synthetic;
+
 use super::app;
 use lib::{buffer, render};
 use mesh::DrawMesh;
@@ -21,10 +23,11 @@ pub struct Visualization {
     depth_texture: texture::Texture,
     camera: camera::Camera,
     helper: RenderHelper,
+    gizmo_mesh_id: mesh::MeshId,
 }
 
 impl Visualization {
-    pub fn new(handle: &render::Handle) -> Self {
+    pub fn new(handle: &render::Handle, resources: &mut app::Resources) -> Self {
         let device = handle.device();
         let config = handle.config();
 
@@ -42,6 +45,11 @@ impl Visualization {
         let batch_dmesh = batch::DynamicMesh::new(handle);
         let depth_texture = texture::Texture::new_depth_texture(device, config, "Depth Texture");
 
+        let gizmo_mesh_id = match resources.mesh_store.entry("gizmo") {
+            mesh::MeshEntry::Occupied(entry) => entry.id(),
+            mesh::MeshEntry::Vacant(entry) => entry.insert(synthetic::gizmo_mesh(0.5, 0.05)),
+        };
+
         Self {
             shader,
             batch_smesh,
@@ -49,6 +57,7 @@ impl Visualization {
             depth_texture,
             camera,
             helper: Default::default(),
+            gizmo_mesh_id,
         }
     }
 
@@ -92,6 +101,27 @@ impl Visualization {
                     .request_tf(&resources.tf_store, &mut tf_batch, pose.frame_id, ts)
                     .map(|tf_id| (tf_id, pose.tf))
             });
+
+        for (topic_id, tl) in resources.pose_topics.iter() {
+            let topic_metadata = model.topics_metadata.pose.get(&topic_id);
+            let enabled = topic_metadata.map(|x| x.enabled).unwrap_or(true);
+            if !enabled {
+                continue;
+            }
+            if let Some((_item_ts, item)) = tl.query_last(ts)
+                && let Some(tf_id) =
+                    self.helper
+                        .request_tf(&resources.tf_store, &mut tf_batch, item.frame_id, ts)
+            {
+                self.batch_smesh.push(
+                    tf_id,
+                    self.gizmo_mesh_id,
+                    glam::Vec3::ONE,
+                    item.tf.rotation.as_quat(),
+                    item.tf.translation.as_vec3(),
+                );
+            }
+        }
 
         for (topic_id, tl) in resources.smesh_topics.iter() {
             let topic_metadata = model.topics_metadata.smesh.get(&topic_id);
