@@ -69,7 +69,7 @@ impl MeshStore {
     fn reset_impl(&mut self, id: MeshId) -> Option<GpuMesh> {
         let index = Into::<u32>::into(id) as usize;
         debug_assert!(index < self.gpu_items.len());
-        std::mem::replace(&mut self.gpu_items[index], None)
+        std::mem::take(&mut self.gpu_items[index])
     }
 
     pub fn upload(&mut self, device: &wgpu::Device) {

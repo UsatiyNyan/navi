@@ -430,6 +430,7 @@ fn timestamp(ts: &proto::Time) -> anyhow::Result<buffer::Timestamp> {
     Ok(buffer::Timestamp::new(ts.sec(), nsec)?)
 }
 
+#[allow(clippy::type_complexity)]
 fn parse_data_for_topic<'a, D>(
     topic_id: &'a str,
     ts: &proto::Time,

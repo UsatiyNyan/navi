@@ -29,15 +29,15 @@ fn point_cloud_update(update_type: Option<UpdateType>) -> Vec<u8> {
     let mut fbb = FlatBufferBuilder::new();
     let topic_id = fbb.create_string("lidar");
     let frame_id = fbb.create_string("laser");
-    let points = fbb.create_vector(&[
-        PointCloudVertex::new(&FVec3::new(1.0, 2.0, 3.0), &red()),
-        PointCloudVertex::new(&FVec3::new(-1.5, 0.0, 0.25), &green()),
+    let vertices = fbb.create_vector(&[
+        UnlitVertex::new(&FVec3::new(1.0, 2.0, 3.0), &red()),
+        UnlitVertex::new(&FVec3::new(-1.5, 0.0, 0.25), &green()),
     ]);
     let mut args = PointCloudArgs {
         ts: Some(&Time::new(10, 500)),
         topic_id: Some(topic_id),
         frame_id: Some(frame_id),
-        points: Some(points),
+        vertices: Some(vertices),
         ..Default::default()
     };
     if let Some(update_type) = update_type {
@@ -84,7 +84,7 @@ fn update_roundtrips_point_cloud_and_static_transform() {
     assert_eq!(point_cloud.topic_id(), "lidar");
     assert_eq!(point_cloud.frame_id(), "laser");
     assert_eq!(point_cloud.update_type(), UpdateType::Incremental);
-    let points = point_cloud.points();
+    let points = point_cloud.vertices();
     assert_eq!(points.len(), 2);
     assert_eq!(points.get(0).position(), &FVec3::new(1.0, 2.0, 3.0));
     assert_eq!(points.get(0).color(), &red());
@@ -104,9 +104,9 @@ fn metadata_roundtrips_static_mesh_and_open_ended_log() {
     let mut fbb = FlatBufferBuilder::new();
     let mesh_id = fbb.create_string("cube");
     let vertices = fbb.create_vector(&[
-        MeshVertex::new(&FVec3::new(0.0, 0.0, 0.0), &red()),
-        MeshVertex::new(&FVec3::new(1.0, 0.0, 0.0), &green()),
-        MeshVertex::new(&FVec3::new(0.0, 1.0, 0.0), &red()),
+        UnlitVertex::new(&FVec3::new(0.0, 0.0, 0.0), &red()),
+        UnlitVertex::new(&FVec3::new(1.0, 0.0, 0.0), &green()),
+        UnlitVertex::new(&FVec3::new(0.0, 1.0, 0.0), &red()),
     ]);
     let indices = fbb.create_vector(&[0u32, 1, 2]);
     let mesh = StaticMesh::create(
