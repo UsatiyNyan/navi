@@ -29,8 +29,8 @@ impl Visualization {
         let config = handle.config();
 
         let camera = camera::Camera {
-            eye: (1.0, 1.0, 2.0).into(),
-            target: (0.0, 0.0, 0.0).into(),
+            eye: glam::Vec3::ZERO,
+            target: glam::Vec3::Z,
             up: glam::Vec3::Y,
             aspect: aspect_from_config(config),
             fovy: 45.0,
@@ -82,7 +82,16 @@ impl Visualization {
         resources.mesh_store.upload(render_handle.device());
 
         let mut tf_batch = buffer::TransformBatch::new(&resources.tf_store, root_frame_id);
-        let mut helper = RenderHelper::default();
+
+        let follow = model
+            .follow_topic
+            // TODO: extrapolate and interpolate pose
+            .and_then(|follow_topic| resources.pose_topics.get(follow_topic).query_last(ts))
+            .and_then(|(_item_ts, pose)| {
+                self.helper
+                    .request_tf(&resources.tf_store, &mut tf_batch, pose.frame_id, ts)
+                    .map(|tf_id| (tf_id, pose.tf))
+            });
 
         for (topic_id, tl) in resources.smesh_topics.iter() {
             let topic_metadata = model.topics_metadata.smesh.get(&topic_id);
@@ -129,11 +138,20 @@ impl Visualization {
             }
         }
 
-        let tf_frames: Box<_> = tf_batch.response().iter().map(|x| x.into()).collect();
+        let tf_frames = tf_batch.response();
+        let follow_tf = follow
+            .map(|(tf_id, pose_tf)| buffer::Transform::compose(tf_frames[tf_id as usize], pose_tf))
+            .unwrap_or(buffer::Transform::identity());
+        self.camera
+            .set_transform(buffer::Transform::compose(follow_tf, model.camera_offset));
+        self.shader
+            .set_mvp(render_handle.queue(), self.camera.mvp());
+
+        let gpu_tf_frames: Box<_> = tf_frames.iter().map(|x| x.into()).collect();
         self.shader.set_transform_frames_buffer(
             render_handle.device(),
             render_handle.queue(),
-            &tf_frames,
+            &gpu_tf_frames,
         );
 
         {

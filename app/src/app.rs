@@ -56,6 +56,8 @@ pub(crate) struct Model {
     pub scrubber_range: ScrubberRange,
     pub topics_metadata: TopicsMetadata,
     pub root_frame: String,
+    pub follow_topic: Option<buffer::TopicId<data::Pose>>,
+    pub camera_offset: transform::Transform,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -167,7 +169,17 @@ impl tea::Model<Message> for Model {
                 topics_metadata: Default::default(),
                 root_frame: "/base_link".into(),
                 follow_topic: None,
-                camera_offset: buffer::Transform::identity(),
+                camera_offset: {
+                    // behind and above the followed pose (or the root), looking at it
+                    let eye = glam::dvec3(1.0, 1.0, 2.0);
+                    transform::Transform {
+                        rotation: glam::DQuat::from_rotation_arc(
+                            glam::DVec3::NEG_Z,
+                            -eye.normalize(),
+                        ),
+                        translation: eye,
+                    }
+                },
             },
             vec![Box::new(
                 move |cs: &tea::Capabilities<Message, Self::Ext>| {

@@ -24,8 +24,9 @@ impl Camera {
         proj * view
     }
 
+    // right-handed view: the camera looks towards -Z
     pub fn set_transform(&mut self, tf: transform::Transform) {
         self.eye = tf.translation.as_vec3();
-        self.target = tf.apply_to_dvec3(glam::DVec3::Z).as_vec3();
+        self.target = tf.apply_to_dvec3(glam::DVec3::NEG_Z).as_vec3();
     }
 }
