@@ -3,12 +3,15 @@ struct TransformFrame {
     translation: vec3<f32>,
     padding0: u32,
 };
-
 @group(0) @binding(0)
 var<storage, read> s_transform_frames: array<TransformFrame>;
 
+struct Camera {
+    mvp: mat4x4<f32>,
+    viewport: vec2<f32>,
+};
 @group(1) @binding(0)
-var<uniform> u_mvp: mat4x4<f32>;
+var<uniform> u_camera: Camera;
 
 // TODO: batch vertex input in SSBO
 struct VertexInput {
@@ -77,7 +80,7 @@ fn vs_mesh(
     let instance_tf = reconstruct_transform(iin.rotation, iin.scale, iin.translation);
 
     var out: VertexOutput;
-    out.clip_position = u_mvp * frame_tf * instance_tf * vec4<f32>(vin.position, 1.0);
+    out.clip_position = u_camera.mvp * frame_tf * instance_tf * vec4<f32>(vin.position, 1.0);
     out.color = vin.color;
     return out;
 }
@@ -86,4 +89,3 @@ fn vs_mesh(
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     return in.color;
 }
-

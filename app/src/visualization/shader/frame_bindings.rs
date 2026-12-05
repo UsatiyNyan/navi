@@ -1,10 +1,10 @@
 use super::{ext, gpu_buffer::GpuBufferWithBinding};
-use crate::visualization::transform;
+use crate::visualization::{camera, transform};
 use lib::render;
 
 pub struct FrameBindings {
     transform_frames_buffer: GpuBufferWithBinding<transform::GpuTransform>,
-    mvp_buffer: GpuBufferWithBinding<glam::Mat4>,
+    camera_buffer: GpuBufferWithBinding<camera::CameraUniform>,
 }
 
 impl FrameBindings {
@@ -14,18 +14,25 @@ impl FrameBindings {
             device,
             "Tranform Frames",
             wgpu::BufferUsages::STORAGE,
-            0,
         );
-        let mvp_buffer =
-            GpuBufferWithBinding::<glam::Mat4>::new(device, "MVP", wgpu::BufferUsages::UNIFORM, 0);
+        let camera_buffer = GpuBufferWithBinding::<camera::CameraUniform>::new(
+            device,
+            "Camera",
+            wgpu::BufferUsages::UNIFORM,
+        );
         Self {
             transform_frames_buffer,
-            mvp_buffer,
+            camera_buffer,
         }
     }
 
-    pub fn set_mvp(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mvp: glam::Mat4) {
-        self.mvp_buffer.write(device, queue, &[mvp]);
+    pub fn set_camera(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        camera: camera::CameraUniform,
+    ) {
+        self.camera_buffer.write(device, queue, &[camera]);
     }
 
     pub fn set_transform_frames_buffer(
@@ -42,7 +49,7 @@ impl FrameBindings {
 impl ext::Bindings for FrameBindings {
     fn set_bind_groups(&self, render_pass: &mut wgpu::RenderPass) {
         render_pass.set_bind_group(0, self.transform_frames_buffer.binding().bind_group(), &[]);
-        render_pass.set_bind_group(1, self.mvp_buffer.binding().bind_group(), &[]);
+        render_pass.set_bind_group(1, self.camera_buffer.binding().bind_group(), &[]);
     }
 
     fn create_pipeline_layout(&self, device: &wgpu::Device) -> wgpu::PipelineLayout {
@@ -50,7 +57,7 @@ impl ext::Bindings for FrameBindings {
             label: Some("Render Pipeline Layout"),
             bind_group_layouts: &[
                 Some(self.transform_frames_buffer.binding().bind_group_layout()),
-                Some(self.mvp_buffer.binding().bind_group_layout()),
+                Some(self.camera_buffer.binding().bind_group_layout()),
             ],
             immediate_size: 0,
         })

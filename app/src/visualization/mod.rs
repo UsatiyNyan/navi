@@ -36,7 +36,7 @@ impl Visualization {
             eye: glam::Vec3::ZERO,
             target: glam::Vec3::Z,
             up: glam::Vec3::Y,
-            aspect: aspect_from_config(config),
+            viewport: viewport_from_config(config),
             fovy: 45.0,
             znear: 0.1,
             zfar: 100.0,
@@ -189,10 +189,10 @@ impl Visualization {
             .unwrap_or(buffer::Transform::identity());
         self.camera
             .set_transform(buffer::Transform::compose(follow_tf, model.camera_offset));
-        self.bindings.set_mvp(
+        self.bindings.set_camera(
             render_handle.device(),
             render_handle.queue(),
-            self.camera.mvp(),
+            self.camera.uniform(),
         );
 
         let gpu_tf_frames: Box<_> = tf_frames.iter().map(|x| x.into()).collect();
@@ -277,14 +277,14 @@ impl Visualization {
     pub fn resize(&mut self, handle: &render::Handle) {
         self.depth_texture =
             texture::Texture::new_depth_texture(handle.device(), handle.config(), "Depth Texture");
-        self.camera.aspect = aspect_from_config(handle.config());
+        self.camera.viewport = viewport_from_config(handle.config());
         self.bindings
-            .set_mvp(handle.device(), handle.queue(), self.camera.mvp());
+            .set_camera(handle.device(), handle.queue(), self.camera.uniform());
     }
 }
 
-fn aspect_from_config(config: &wgpu::SurfaceConfiguration) -> f32 {
-    config.width as f32 / config.height as f32
+fn viewport_from_config(config: &wgpu::SurfaceConfiguration) -> glam::Vec2 {
+    glam::Vec2::new(config.width as f32, config.height as f32)
 }
 
 #[derive(Default)]

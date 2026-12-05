@@ -176,13 +176,8 @@ pub struct GpuBufferWithBinding<T> {
 }
 
 impl<T: bytemuck::Pod> GpuBufferWithBinding<T> {
-    pub fn new(
-        device: &wgpu::Device,
-        label: &str,
-        usage: wgpu::BufferUsages,
-        binding: u32,
-    ) -> Self {
-        Self::with_capacity(device, label, usage, binding, 1)
+    pub fn new(device: &wgpu::Device, label: &str, usage: wgpu::BufferUsages) -> Self {
+        Self::with_capacity(device, label, usage, 0, 1)
     }
     pub fn with_capacity(
         device: &wgpu::Device,
