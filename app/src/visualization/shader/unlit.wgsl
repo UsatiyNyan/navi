@@ -68,7 +68,7 @@ fn reconstruct_transform(tf_rotation: vec4<f32>, tf_scale: vec3<f32>, tf_transla
 }
 
 @vertex
-fn vs_main(
+fn vs_mesh(
     vin: VertexInput,
     iin: InstanceInput,
 ) -> VertexOutput {

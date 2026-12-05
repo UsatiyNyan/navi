@@ -13,11 +13,12 @@ use crate::synthetic;
 use super::app;
 use lib::{buffer, render};
 use mesh::DrawMesh;
-use shader::UseShader;
+use shader::{UseBindings, UseShader};
 use std::collections::HashSet;
 
 pub struct Visualization {
-    shader: shader::Unlit,
+    shader: shader::UnlitShader,
+    bindings: shader::FrameBindings,
     batch_smesh: batch::StaticMesh,
     batch_dmesh: batch::DynamicMesh,
     depth_texture: texture::Texture,
@@ -40,7 +41,8 @@ impl Visualization {
             znear: 0.1,
             zfar: 100.0,
         };
-        let shader = shader::Unlit::new(handle);
+        let bindings = shader::FrameBindings::new(handle);
+        let shader = shader::UnlitShader::new(handle, &bindings);
         let batch_smesh = batch::StaticMesh::new(handle);
         let batch_dmesh = batch::DynamicMesh::new(handle);
         let depth_texture = texture::Texture::new_depth_texture(device, config, "Depth Texture");
@@ -52,6 +54,7 @@ impl Visualization {
 
         Self {
             shader,
+            bindings,
             batch_smesh,
             batch_dmesh,
             depth_texture,
@@ -186,14 +189,14 @@ impl Visualization {
             .unwrap_or(buffer::Transform::identity());
         self.camera
             .set_transform(buffer::Transform::compose(follow_tf, model.camera_offset));
-        self.shader.set_mvp(
+        self.bindings.set_mvp(
             render_handle.device(),
             render_handle.queue(),
             self.camera.mvp(),
         );
 
         let gpu_tf_frames: Box<_> = tf_frames.iter().map(|x| x.into()).collect();
-        self.shader.set_transform_frames_buffer(
+        self.bindings.set_transform_frames_buffer(
             render_handle.device(),
             render_handle.queue(),
             &gpu_tf_frames,
@@ -230,6 +233,7 @@ impl Visualization {
                         timestamp_writes: None,
                         multiview_mask: None,
                     });
+            render_pass.set_bindings(&self.bindings);
             render_pass.set_shader(&self.shader);
 
             {
@@ -274,7 +278,7 @@ impl Visualization {
         self.depth_texture =
             texture::Texture::new_depth_texture(handle.device(), handle.config(), "Depth Texture");
         self.camera.aspect = aspect_from_config(handle.config());
-        self.shader
+        self.bindings
             .set_mvp(handle.device(), handle.queue(), self.camera.mvp());
     }
 }

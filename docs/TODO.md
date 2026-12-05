@@ -8,13 +8,13 @@ Open action items, then designs for planned work. How things work today is in
 - [x] Missing root frame or cursor (`model.scrubber` is `None` until the first
       `Ingested`): `render()` bails before `begin_frame`, so nothing is presented (not
       even the clear), and the conductor logs an error on every redraw. Instead, clear
-      and present an empty frame (later: a hint), and log once.
+      and present an empty frame (later: a hint), and log once. Don't care about log spamming.
 - [ ] Streamed geometry, left: point clouds and paths (ingested, not drawn). Steps below.
 - [ ] Materials (`GpuMesh` has none; an enum over vertex layouts at the mesh level, so one
       `MeshStore` keeps one interner).
 
 Next, in this order (designs in "Planned: paths and point clouds"):
-- [ ] `FrameBindings` on `Visualization`: move the TF frames buffer and the MVP buffer
+- [x] `FrameBindings` on `Visualization`: move the TF frames buffer and the MVP buffer
       and bind group out of `Unlit`, with their two `BindGroupLayout`s. Every pipeline is
       built from those layouts; the pass sets groups 0 and 1 once, then switches
       pipelines. Needed for any second pipeline.
