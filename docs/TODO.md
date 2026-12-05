@@ -5,7 +5,7 @@ Open action items, then designs for planned work. How things work today is in
 
 ## Render
 
-- [ ] Missing root frame or cursor (`model.scrubber` is `None` until the first
+- [x] Missing root frame or cursor (`model.scrubber` is `None` until the first
       `Ingested`): `render()` bails before `begin_frame`, so nothing is presented (not
       even the clear), and the conductor logs an error on every redraw. Instead, clear
       and present an empty frame (later: a hint), and log once.

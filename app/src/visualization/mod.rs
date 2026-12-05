@@ -67,13 +67,6 @@ impl Visualization {
         render_handle: &mut render::Handle,
         resources: &mut app::Resources,
     ) -> anyhow::Result<()> {
-        let Some(root_frame_id) = resources.tf_store.lookup(&model.root_frame) else {
-            anyhow::bail!("root_frame={} not found", &model.root_frame);
-        };
-        let Some(ts) = model.scrubber else {
-            anyhow::bail!("no timestamp");
-        };
-
         let mut render_frame = match render_handle.begin_frame() {
             Ok(frame) => frame,
             Err(error) => match error {
@@ -86,6 +79,25 @@ impl Visualization {
                 }
                 render::BeginFrameError::Lost => anyhow::bail!("Lost render handle"),
             },
+        };
+        let result = self.render_inner(model, render_handle, resources, &mut render_frame);
+        render_handle.end_frame(render_frame.surface, render_frame.encoder);
+
+        result
+    }
+
+    fn render_inner(
+        &mut self,
+        model: &app::Model,
+        render_handle: &mut render::Handle,
+        resources: &mut app::Resources,
+        render_frame: &mut render::BeginFrame,
+    ) -> anyhow::Result<()> {
+        let Some(root_frame_id) = resources.tf_store.lookup(&model.root_frame) else {
+            anyhow::bail!("root_frame={} not found", &model.root_frame);
+        };
+        let Some(ts) = model.scrubber else {
+            anyhow::bail!("no timestamp");
         };
 
         resources.mesh_store.upload(render_handle.device());
@@ -254,7 +266,6 @@ impl Visualization {
             }
         }
 
-        render_handle.end_frame(render_frame.surface, render_frame.encoder);
         Ok(())
     }
 
