@@ -332,6 +332,7 @@ pub(crate) fn ingest(
                     data::PointCloud {
                         update_type: point_cloud.update_type(),
                         frame_id: resources.tf_store.intern(point_cloud.frame_id()),
+                        size_px: f32::max(point_cloud.size_px(), 1.0),
                         vertices: point_cloud.vertices().iter().map(Into::into).collect(),
                     },
                 );

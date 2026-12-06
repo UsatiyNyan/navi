@@ -87,8 +87,7 @@ pub struct DynamicMesh {
     indices: Vec<u32>,
     draws: Vec<DynamicMeshDraw>,
     draws_finalized: Vec<DynamicMeshDraw>,
-    cached_entries: Vec<(buffer::TopicId<data::DynamicMesh>, buffer::Timestamp)>,
-    current_entries: Vec<(buffer::TopicId<data::DynamicMesh>, buffer::Timestamp)>,
+    entries: EntriesBookkeeping<data::DynamicMesh>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -138,8 +137,7 @@ impl DynamicMesh {
             indices: Default::default(),
             draws: Default::default(),
             draws_finalized: Default::default(),
-            cached_entries: Default::default(),
-            current_entries: Default::default(),
+            entries: Default::default(),
         }
     }
 
@@ -154,20 +152,21 @@ impl DynamicMesh {
             return;
         }
 
-        let base_vertex = self.vertices.len() as u32;
-        let first_index = self.indices.len() as u32;
-
-        self.current_entries.push((topic, ts));
+        self.entries.push(topic, ts);
         self.instances.push(instance::MeshInstance {
             translation: glam::Vec3::ZERO.to_array(),
             frame,
             rotation: glam::Quat::IDENTITY.to_array(),
             scale: glam::Vec3::ONE.to_array(),
         });
-        self.vertices.extend(&mesh.vertices);
-        self.indices.extend(&mesh.indices);
 
+        let base_vertex = self.vertices.len() as u32;
+        self.vertices.extend(&mesh.vertices);
+
+        let first_index = self.indices.len() as u32;
+        self.indices.extend(&mesh.indices);
         let last_index = self.indices.len() as u32;
+
         self.draws.push(DynamicMeshDraw {
             first_index,
             last_index,
@@ -180,25 +179,12 @@ impl DynamicMesh {
         handle: &render::Handle,
         encoder: &mut wgpu::CommandEncoder,
     ) -> DynamicMeshFinalize<'a> {
-        let cached_count = self
-            .cached_entries
-            .iter()
-            .zip(&self.current_entries)
-            .map_while(|(cached_entry, current_entry)| {
-                if cached_entry == current_entry {
-                    Some(())
-                } else {
-                    None
-                }
-            })
-            .count();
-        std::mem::swap(&mut self.cached_entries, &mut self.current_entries);
-        self.current_entries.clear();
+        let (cached_count, current_count) = self.entries.finalize();
 
         self.instance_buffer
             .write(handle.device(), handle.queue(), &self.instances);
 
-        if cached_count == self.cached_entries.len() {
+        if cached_count == current_count {
             // pass
         } else if cached_count > 0 {
             let draw = self.draws[cached_count];
@@ -240,5 +226,145 @@ impl DynamicMesh {
 
 pub struct PointCloud {
     instance_buffer: shader::GpuBuffer<instance::PointCloudInstance>,
-    vertex_buffer: shader::GpuBuffer<vertex::UnlitVertex>,
+    instances: Vec<instance::PointCloudInstance>,
+    vertices: Vec<vertex::UnlitVertex>,
+    draws: Vec<PointCloudDraw>,
+    draws_finalized: Vec<PointCloudDraw>,
+    entries: EntriesBookkeeping<data::PointCloud>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct PointCloudDraw {
+    pub first_vertex: u32,
+    pub last_vertex: u32,
+}
+
+impl PointCloudDraw {
+    pub fn range(&self) -> Range<u32> {
+        (6 * self.first_vertex)..(6 * self.last_vertex)
+    }
+}
+
+pub struct PointCloudFinalize<'a> {
+    pub instance_buffer: &'a wgpu::Buffer,
+    pub draws: &'a [PointCloudDraw],
+}
+
+impl PointCloud {
+    pub fn new(handle: &render::Handle) -> Self {
+        let device = handle.device();
+        Self {
+            instance_buffer: shader::GpuBuffer::new(
+                device,
+                "Point Cloud Instance Buffer",
+                wgpu::BufferUsages::VERTEX,
+            ),
+            instances: Default::default(),
+            vertices: Default::default(),
+            draws: Default::default(),
+            draws_finalized: Default::default(),
+            entries: Default::default(),
+        }
+    }
+
+    pub fn push(
+        &mut self,
+        topic: buffer::TopicId<data::PointCloud>,
+        ts: buffer::Timestamp,
+        frame: u32,
+        size_px: f32,
+        vertices: &[vertex::UnlitVertex],
+    ) {
+        if vertices.is_empty() {
+            return;
+        }
+
+        self.entries.push(topic, ts);
+        self.instances
+            .push(instance::PointCloudInstance { frame, size_px });
+
+        let first_vertex = self.vertices.len() as u32;
+        self.vertices.extend(vertices);
+        let last_vertex = self.vertices.len() as u32;
+
+        self.draws.push(PointCloudDraw {
+            first_vertex,
+            last_vertex,
+        });
+    }
+
+    pub fn finalize<'a>(
+        &'a mut self,
+        handle: &render::Handle,
+        encoder: &mut wgpu::CommandEncoder,
+        vertex_buffer: &mut shader::GpuBufferWithBinding<vertex::UnlitVertex>,
+    ) -> PointCloudFinalize<'a> {
+        let (cached_count, current_count) = self.entries.finalize();
+
+        self.instance_buffer
+            .write(handle.device(), handle.queue(), &self.instances);
+
+        if cached_count == current_count {
+            // pass
+        } else if cached_count > 0 {
+            let draw = self.draws[cached_count];
+            let first_vertex = draw.first_vertex as usize;
+            vertex_buffer.extend(
+                handle.device(),
+                handle.queue(),
+                encoder,
+                Some(first_vertex as u64),
+                &self.vertices[first_vertex..],
+            );
+        } else {
+            vertex_buffer.write(handle.device(), handle.queue(), &self.vertices);
+        }
+        self.instances.clear();
+        self.vertices.clear();
+
+        std::mem::swap(&mut self.draws_finalized, &mut self.draws);
+        self.draws.clear();
+
+        PointCloudFinalize {
+            instance_buffer: self.instance_buffer.buffer(),
+            draws: &self.draws_finalized,
+        }
+    }
+}
+
+struct EntriesBookkeeping<D> {
+    cached: Vec<(buffer::TopicId<D>, buffer::Timestamp)>,
+    current: Vec<(buffer::TopicId<D>, buffer::Timestamp)>,
+}
+
+impl<D> Default for EntriesBookkeeping<D> {
+    fn default() -> Self {
+        Self {
+            cached: Default::default(),
+            current: Default::default(),
+        }
+    }
+}
+
+impl<D> EntriesBookkeeping<D> {
+    pub fn push(&mut self, topic: buffer::TopicId<D>, ts: buffer::Timestamp) {
+        self.current.push((topic, ts));
+    }
+
+    pub fn finalize(&mut self) -> (usize, usize) {
+        let cached_count = self
+            .cached
+            .iter()
+            .zip(&self.current)
+            .map_while(
+                |(cached, current)| {
+                    if cached == current { Some(()) } else { None }
+                },
+            )
+            .count();
+        let current_count = self.current.len();
+        std::mem::swap(&mut self.cached, &mut self.current);
+        self.current.clear();
+        (cached_count, current_count)
+    }
 }

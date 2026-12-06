@@ -9,6 +9,7 @@ pub struct Pose {
 pub struct PointCloud {
     pub update_type: proto::UpdateType,
     pub frame_id: buffer::FrameId,
+    pub size_px: f32,
     pub vertices: Box<[vertex::UnlitVertex]>,
 }
 

@@ -209,10 +209,26 @@ impl<T: bytemuck::Pod> GpuBufferWithBinding<T> {
             self.binding.rebind(device, self.buffer.resource());
         }
     }
+    pub fn extend(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        keep: Option<u64>,
+        data: &[T],
+    ) {
+        if self.buffer.extend(device, queue, encoder, keep, data) {
+            self.binding.rebind(device, self.buffer.resource());
+        }
+    }
     pub fn buffer(&self) -> &GpuBuffer<T> {
         &self.buffer
     }
     pub fn binding(&self) -> &GpuBinding {
         &self.binding
+    }
+
+    pub fn buffer_mut(&mut self) -> &mut GpuBuffer<T> {
+        &mut self.buffer
     }
 }

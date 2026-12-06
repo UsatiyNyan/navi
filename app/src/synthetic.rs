@@ -323,6 +323,7 @@ fn step(now: buffer::Timestamp, phase: usize) -> BufferPayload {
                 topic_id: Some(topic_id),
                 update_type,
                 frame_id: Some(frame_id),
+                size_px: 2.0,
                 vertices: Some(vertices),
             },
         )

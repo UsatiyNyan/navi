@@ -15,7 +15,7 @@ impl MeshInstance {
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         use std::mem::size_of;
         wgpu::VertexBufferLayout {
-            array_stride: size_of::<MeshInstance>() as wgpu::BufferAddress,
+            array_stride: size_of::<Self>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &[
                 wgpu::VertexAttribute {
@@ -56,7 +56,7 @@ impl PointCloudInstance {
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         use std::mem::size_of;
         wgpu::VertexBufferLayout {
-            array_stride: size_of::<MeshInstance>() as wgpu::BufferAddress,
+            array_stride: size_of::<Self>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &[
                 wgpu::VertexAttribute {

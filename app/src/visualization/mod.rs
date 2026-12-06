@@ -21,6 +21,7 @@ pub struct Visualization {
     bindings: shader::UnlitBindings,
     batch_smesh: batch::StaticMesh,
     batch_dmesh: batch::DynamicMesh,
+    batch_pcl: batch::PointCloud,
     depth_texture: texture::Texture,
     camera: camera::Camera,
     helper: RenderHelper,
@@ -45,6 +46,7 @@ impl Visualization {
         let shader = shader::UnlitShader::new(handle, &bindings);
         let batch_smesh = batch::StaticMesh::new(handle);
         let batch_dmesh = batch::DynamicMesh::new(handle);
+        let batch_pcl = batch::PointCloud::new(handle);
         let depth_texture = texture::Texture::new_depth_texture(device, config, "Depth Texture");
 
         let gizmo_mesh_id = match resources.mesh_store.entry("navi_internal/gizmo") {
@@ -57,6 +59,7 @@ impl Visualization {
             bindings,
             batch_smesh,
             batch_dmesh,
+            batch_pcl,
             depth_texture,
             camera,
             helper: Default::default(),
@@ -183,6 +186,26 @@ impl Visualization {
             }
         }
 
+        for (topic_id, tl) in resources.pcl_topics.iter() {
+            let topic_metadata = model.topics_metadata.pcl.get(&topic_id);
+            let enabled = topic_metadata.map(|x| x.enabled).unwrap_or(true);
+            if !enabled {
+                continue;
+            }
+            for (item_ts, item) in tl.query_range_from_end(..=ts) {
+                if let Some(tf_id) =
+                    self.helper
+                        .request_tf(&resources.tf_store, &mut tf_batch, item.frame_id, ts)
+                {
+                    self.batch_pcl
+                        .push(topic_id, *item_ts, tf_id, item.size_px, &item.vertices);
+                };
+                if item.update_type == proto::UpdateType::Snapshot {
+                    break;
+                }
+            }
+        }
+
         let tf_frames = tf_batch.response();
         let follow_tf = follow
             .map(|(tf_id, pose_tf)| buffer::Transform::compose(tf_frames[tf_id as usize], pose_tf))
@@ -207,6 +230,11 @@ impl Visualization {
             let batch_dmesh = self
                 .batch_dmesh
                 .finalize(render_handle, &mut render_frame.encoder);
+            let batch_pcl = self.batch_pcl.finalize(
+                render_handle,
+                &mut render_frame.encoder,
+                self.bindings.point_cloud_buffer_mut(),
+            );
             let mut render_pass =
                 render_frame
                     .encoder
@@ -234,7 +262,7 @@ impl Visualization {
                         multiview_mask: None,
                     });
             render_pass.set_bindings(&self.bindings);
-            render_pass.set_pipeline(&self.shader.mesh_render_pipeline());
+            render_pass.set_pipeline(self.shader.mesh_render_pipeline());
 
             {
                 let (mesh_id_and_range, instance_buffer) = batch_smesh;
@@ -269,7 +297,20 @@ impl Visualization {
                 }
             }
 
-            render_pass.set_pipeline(&self.shader.point_cloud_render_pipeline());
+            render_pass.set_pipeline(self.shader.point_cloud_render_pipeline());
+            {
+                let batch::PointCloudFinalize {
+                    instance_buffer,
+                    draws,
+                } = batch_pcl;
+                if !draws.is_empty() {
+                    render_pass.set_vertex_buffer(0, instance_buffer.slice(..));
+                    for (i, draw) in draws.iter().enumerate() {
+                        let i = i as u32;
+                        render_pass.draw(draw.range(), i..(i + 1));
+                    }
+                }
+            }
         }
 
         Ok(())

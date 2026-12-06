@@ -24,7 +24,7 @@ impl UnlitBindings {
         let point_cloud_buffer = GpuBufferWithBinding::<vertex::UnlitVertex>::new(
             device,
             "Point Cloud",
-            wgpu::BufferUsages::STORAGE,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
         Self {
             transform_frames_buffer,

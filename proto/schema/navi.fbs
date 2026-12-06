@@ -89,6 +89,7 @@ table PointCloud {
   topic_id: string (required);
   update_type: UpdateType;
   frame_id: string (required);
+  size_px: float = 1.0;
   vertices: [UnlitVertex] (required);
 }
 
