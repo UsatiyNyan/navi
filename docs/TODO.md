@@ -5,25 +5,23 @@ Open action items, then designs for planned work. How things work today is in
 
 ## Render
 
-- [x] Missing root frame or cursor (`model.scrubber` is `None` until the first
-      `Ingested`): `render()` bails before `begin_frame`, so nothing is presented (not
-      even the clear), and the conductor logs an error on every redraw. Instead, clear
-      and present an empty frame (later: a hint), and log once. Don't care about log spamming.
-- [ ] Streamed geometry, left: point clouds and paths (ingested, not drawn). Steps below.
+- [ ] Streamed geometry, left: paths (ingested, not drawn). Steps below.
 - [ ] Materials (`GpuMesh` has none; an enum over vertex layouts at the mesh level, so one
       `MeshStore` keeps one interner).
 
-Next, in this order (designs in "Planned: paths and point clouds"):
-- [x] `FrameBindings` on `Visualization`: move the TF frames buffer and the MVP buffer
-      and bind group out of `Unlit`, with their two `BindGroupLayout`s. Every pipeline is
-      built from those layouts; the pass sets groups 0 and 1 once, then switches
-      pipelines. Needed for any second pipeline.
+Next, in this order (design in "Planned: paths"):
 - [ ] Path on the GPU: world-space ribbon expanded in the shader.
-- [ ] Generic packed batch: pull `batch::DynamicMesh`'s packing + prefix cache out into a
-      batch with an optional index buffer and a vertex or storage target. Used by dmesh,
-      path and pcl.
-- [x] Point cloud, 1px: `PointList` pipeline on the unlit shader.
-- [x] Point cloud with a point size: `vs_points`, camera-facing quads in clip space.
+- [ ] Offsets in `EntriesBookkeeping`: each entry stores its start offset,
+      `(topic, ts, O)` (`O` is the first vertex for pcl and path, first vertex + first
+      index for dmesh), compared by `(topic, ts)` only, since equal prefixes have equal
+      offsets. `finalize` returns the first changed entry's offset (`None` = all cached),
+      so the upload no longer reads `draws[cached_count]` and draws are a plain per-batch
+      `Vec`, several per entry for path (one per polyline). Buffers and instances stay
+      per batch, not generic.
+- [ ] Per-topic packed ranges in the dmesh and pcl batches. Entries are concatenated
+      across topics and the cache keeps only the longest unchanged prefix, so only
+      appends to the last topic are cheap: an append to an earlier topic re-uploads every
+      topic after it.
 
 ## Camera
 
@@ -124,16 +122,15 @@ snap and picking, in that order (open questions 2–5 in [ARCHITECTURE.md](ARCHI
 
 ---
 
-## Planned: paths and point clouds
+## Planned: paths
 
-Both reuse the prefix-cached packing (generic packed batch) with one instance per item
-carrying `frame`, and need `FrameBindings` so all pipelines share groups 0 and 1.
+Reuses the prefix-cached packing (`EntriesBookkeeping` with offsets, one entry per item)
+and the shared `UnlitBindings` groups, as the point cloud does.
 
-**Path**: world-space ribbon expanded in the shader; nothing is expanded on the CPU, so
-stored and uploaded data stays at the original points, and a width set in the UI is free.
-- Points: packed `UnlitVertex` in a storage buffer at group 2 (the 32-byte layout already
-  matches a WGSL `struct { position: vec3<f32>, color: vec4<f32> }`). Needs
-  `GpuBufferWithBinding::extend` (rebind on realloc).
+World-space ribbon expanded in the shader; nothing is expanded on the CPU, so stored and
+uploaded data stays at the original points, and a width set in the UI is free.
+- Points: packed `UnlitVertex` in a storage buffer, as for the point cloud
+  (`GpuBufferWithBinding::extend` rebinds on realloc).
 - `PathInstance { normal, frame, width, first, last }`, one per polyline (from `starts`),
   global and inclusive point indices, at vertex buffer slot 0. No per-vertex buffer.
 - Draw `6 * first .. 6 * last`, instance `k..k+1`, per polyline. `vs_path`:
@@ -143,14 +140,6 @@ stored and uploaded data stays at the original points, and a width set in the UI
   frame's local space, then apply `frame_tf`. A joint vertex is computed identically by
   both segments, so there are no gaps.
 - Pipeline: `cull_mode: None` (the winding depends on the viewing side).
-
-**Point cloud**:
-- 1px: a `PointList` pipeline on the same `unlit.wgsl` entry points and
-  `UnlitVertex::desc()`, packed like dmesh without indices,
-  `draw(first_vertex..last_vertex, i..i+1)`.
-- Sized: storage-buffer points as for path, `vs_points` as a second entry point:
-  `vertex_index / 6` is the point, and the camera-facing quad is offset in clip space by
-  `size_px * 2 / viewport * clip.w`. Needs a viewport uniform (in `FrameBindings`).
 
 ## Skipping redraws
 
@@ -189,3 +178,17 @@ Pays off only for sparse logs, slow playback and `Paused`.
       `query_last(ts)` sample as one `batch::StaticMesh` instance of it. No new pipeline.
 - [x] Built-in mesh ids use the reserved prefix `navi_internal/` (the gizmo is
       `navi_internal/gizmo`), so they don't collide with publisher `mesh_id`s.
+- [x] Missing root frame or cursor: `render_inner` bails, but `render` still ends the
+      frame, so the clear is presented; the conductor logs the error on every redraw.
+- [x] Shared bindings: `UnlitBindings` owns the TF frames (group 0), the camera uniform
+      with `mvp` and `viewport` (group 1) and the point cloud points (group 2). Every
+      pipeline is built from its layout; the pass sets the groups once, then switches
+      pipelines.
+- [x] Point clouds: `vs_point_cloud` reads points from the group 2 storage buffer and
+      expands each into a camera-facing quad in clip space (`vertex_index / 6` is the
+      point, `% 6` the corner), `size_px` per cloud (≥ 1, so no `PointList` pipeline).
+      `batch::PointCloud` packs like dmesh, one `PointCloudInstance { frame, size_px }`
+      and one `draw(6 * first..6 * last, k..k+1)` per cloud.
+- [x] Items are queried oldest first from the last `Snapshot` (`range_from_snapshot`),
+      so `Incremental` appends extend the dmesh and pcl cached prefix instead of
+      replacing it.

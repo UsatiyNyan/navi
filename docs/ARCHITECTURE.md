@@ -209,10 +209,20 @@ through `update`.
 - **Uploads happen before the pass opens**: a reallocated storage buffer rebuilds its bind
   group, and `GpuBuffer::extend` records a copy into the encoder that an open pass
   borrows.
+- **Shared bind groups, one pipeline per primitive**: `UnlitBindings` holds the TF frames
+  (group 0), the camera uniform with `mvp` and `viewport` (group 1) and the point cloud
+  points (group 2). The mesh and point cloud pipelines are built from its one layout; the
+  pass sets the groups once, then switches pipelines.
 - **One instance buffer for all meshes**, one TF frames array per frame; the vertex shader
   composes `mvp * frame_tf * instance_tf` ([unlit.wgsl](../app/src/visualization/shader/unlit.wgsl)).
-- **Incremental accumulates**: each topic is walked newest-first back to (and including)
-  its last `Snapshot`.
+- **Point clouds are camera-facing quads**: WebGPU has no point size, so `vs_point_cloud`
+  reads point `vertex_index / 6` from the storage buffer and offsets corner `% 6` in clip
+  space by `corner * size_px / viewport * clip.w` (the perspective divide cancels the
+  `clip.w`, so the size stays in pixels). `size_px` is per cloud and at least 1, so there
+  is no separate 1px `PointList` pipeline.
+- **Incremental accumulates**: each topic is walked back to its last `Snapshot`, then
+  drawn oldest first from it (`range_from_snapshot`), so an append extends the batch's
+  cached prefix.
 - wgpu 30 panics on empty buffer slices, so empty batches and index-less meshes are
   skipped.
 
@@ -238,11 +248,17 @@ through `update`.
   nothing.
 - **Dynamic meshes: one packed VB/IB for all topics**, sub-ranges drawn with
   `base_vertex`/`first_index`, one instance each (the vertices carry the placement).
-- **Prefix cache against the previous frame**: the shared prefix of this frame's and last
-  frame's `(topic, ts)` entries is already on the GPU (offsets are cumulative, so the same
-  prefix means the same layout). Unchanged frames upload nothing; otherwise upload from
-  the first difference ([gpu_buffer.rs](../app/src/visualization/shader/gpu_buffer.rs)
-  `extend`, which grows with a GPU-side copy).
+- **Point clouds: one packed storage buffer for all topics**, one
+  `PointCloudInstance { frame, size_px }` and one `draw(6 * first..6 * last, k..k+1)` per
+  cloud.
+- **Prefix cache against the previous frame** (dynamic meshes and point clouds): the
+  shared prefix of this frame's and last frame's `(topic, ts)` entries is already on the
+  GPU (offsets are cumulative, so the same prefix means the same layout). Unchanged frames
+  upload nothing; otherwise upload from the first difference
+  ([gpu_buffer.rs](../app/src/visualization/shader/gpu_buffer.rs) `extend`, which grows
+  with a GPU-side copy; `GpuBufferWithBinding::extend` also rebinds on realloc). Topics
+  are concatenated, so only appends to the last topic stay cheap; an append to an earlier
+  one re-uploads every topic after it.
 - **The instance buffer is rewritten every frame**: TF slots depend on request order, so
   an unchanged entry can get a new `frame`.
 
@@ -276,8 +292,6 @@ policies, payload and transform math types, shaders, batches.
   between passes): needs capacity up front or extra passes; gathering first is simpler.
 - **A GPU mesh cached per dynamic-mesh entry**: per-message buffer creation, per-draw
   rebinds and GC; below ~100k visible vertices re-copying is noise.
-- **Appending dmesh data at the tail**: needs per-topic buffers and oldest-first packing,
-  for a gain only on long `Incremental` chains.
 - **Converting publisher data to the viewer's axis convention at ingest**: a change of
   basis is `C·T·C⁻¹` per edge and `C·v` per vertex, across every type and field;
   per-vertex cost, easy to get wrong, and stored values stop matching the wire. A world-up
@@ -326,7 +340,7 @@ real subsystems off it.**
 | 3 | Effects + a fake source | effects done; the synthetic source runs once at init (no timer yet) |
 | 4 | First geometry with a real VP matrix | done |
 | 5 | Camera as control state: orbit, then fly, then fly→orbit + picking | not started |
-| 6 | Time-indexed buffer layer, ingest, rendering at the cursor | stores, ingest, transforms, static + dynamic meshes, cursor, follow pose, pose gizmos done; point clouds, paths, eviction open |
+| 6 | Time-indexed buffer layer, ingest, rendering at the cursor | stores, ingest, transforms, static + dynamic meshes, point clouds, cursor, follow pose, pose gizmos done; paths, eviction open |
 | 7 | UI chrome: `Element` tree over the viewport | not started |
 
 Camera sub-order: single-mode orbit → both modes in isolation → orbit→fly → fly→orbit
