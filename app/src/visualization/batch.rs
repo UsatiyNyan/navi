@@ -180,11 +180,11 @@ impl DynamicMesh {
         handle: &render::Handle,
         encoder: &mut wgpu::CommandEncoder,
     ) -> DynamicMeshFinalize<'a> {
-        let (cached_count, current_count) = self.entries.finalize();
-
         self.instance_buffer
             .write(handle.device(), handle.queue(), &self.instances);
+        self.instances.clear();
 
+        let (cached_count, current_count) = self.entries.finalize();
         if cached_count == current_count {
             // pass
         } else if cached_count > 0 {
@@ -211,11 +211,12 @@ impl DynamicMesh {
             self.index_buffer
                 .write(handle.device(), handle.queue(), &self.indices);
         }
-        self.instances.clear();
         self.vertices.clear();
         self.indices.clear();
+
         std::mem::swap(&mut self.draws_finalized, &mut self.draws);
         self.draws.clear();
+
         DynamicMeshFinalize {
             instance_buffer: self.instance_buffer.buffer(),
             vertex_buffer: self.vertex_buffer.buffer(),
@@ -301,11 +302,10 @@ impl PointCloud {
         encoder: &mut wgpu::CommandEncoder,
         vertex_buffer: &mut shader::GpuBufferWithBinding<vertex::UnlitVertex>,
     ) -> PointCloudFinalize<'a> {
-        let (cached_count, current_count) = self.entries.finalize();
-
         self.instance_buffer
             .write(handle.device(), handle.queue(), &self.instances);
 
+        let (cached_count, current_count) = self.entries.finalize();
         if cached_count == current_count {
             // pass
         } else if cached_count > 0 {
@@ -334,6 +334,148 @@ impl PointCloud {
     }
 }
 
+// TODO: batch should be per-topic
+pub struct Path {
+    instance_buffer: shader::GpuBuffer<instance::PathInstance>,
+    instances: Vec<instance::PathInstance>,
+    vertices: Vec<vertex::UnlitVertex>,
+    draws: Vec<PathDraw>,
+    draws_finalized: Vec<PathDraw>,
+    entries: EntriesBookkeeping<data::Path>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct PathDraw {
+    pub base_vertex: u32,
+    pub first_vertex: u32,
+    pub last_vertex: u32,
+}
+
+impl PathDraw {
+    pub fn range(&self) -> Range<u32> {
+        (6 * self.first_vertex)..(6 * self.last_vertex)
+    }
+}
+
+pub struct PathFinalize<'a> {
+    pub instance_buffer: &'a wgpu::Buffer,
+    pub draws: &'a [PathDraw],
+}
+
+impl Path {
+    pub fn new(handle: &render::Handle) -> Self {
+        let device = handle.device();
+        Self {
+            instance_buffer: shader::GpuBuffer::new(
+                device,
+                "Path Instance Buffer",
+                wgpu::BufferUsages::VERTEX,
+            ),
+            instances: Default::default(),
+            vertices: Default::default(),
+            draws: Default::default(),
+            draws_finalized: Default::default(),
+            entries: Default::default(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn push(
+        &mut self,
+        topic: buffer::TopicId<data::Path>,
+        ts: buffer::Timestamp,
+        frame: u32,
+        normal: glam::Vec3,
+        width: f32,
+        vertices: &[vertex::UnlitVertex],
+        starts: &[u32],
+    ) {
+        if vertices.is_empty() || starts.is_empty() {
+            return;
+        }
+
+        let base_vertex = self.vertices.len() as u32;
+        let additional_vertex_count = vertices.len() as u32;
+        let old_instance_count = self.instances.len();
+
+        // spread entries, instances and draws per polyline
+        self.entries.reserve(starts.len());
+        self.instances.reserve(starts.len());
+        self.draws.reserve(starts.len());
+        for i in 0..starts.len() {
+            let first_starts = starts[i];
+            let last_starts = starts
+                .get(i + 1)
+                .cloned()
+                .unwrap_or(additional_vertex_count);
+            if first_starts.saturating_add(1) >= last_starts
+                || first_starts > additional_vertex_count
+                || last_starts > additional_vertex_count
+            {
+                continue;
+            }
+
+            let first_vertex = base_vertex + first_starts;
+            let last_vertex = base_vertex + last_starts - 1;
+
+            self.entries.push(topic, ts);
+            self.instances.push(instance::PathInstance {
+                frame,
+                width,
+                first_vertex,
+                last_vertex,
+                normal: normal.to_array(),
+            });
+            self.draws.push(PathDraw {
+                base_vertex,
+                first_vertex,
+                last_vertex,
+            });
+        }
+
+        if old_instance_count < self.instances.len() {
+            self.vertices.extend(vertices);
+        }
+    }
+
+    pub fn finalize<'a>(
+        &'a mut self,
+        handle: &mut render::Handle,
+        encoder: &mut wgpu::CommandEncoder,
+        vertex_buffer: &mut shader::GpuBufferWithBinding<vertex::UnlitVertex>,
+    ) -> PathFinalize<'a> {
+        self.instance_buffer
+            .write(handle.device(), handle.queue(), &self.instances);
+        self.instances.clear();
+
+        let (cached_count, current_count) = self.entries.finalize();
+        if cached_count == current_count {
+            // pass
+        } else if cached_count > 0 {
+            let draw = self.draws[cached_count];
+            let base_vertex = draw.base_vertex as usize;
+            vertex_buffer.extend(
+                handle.device(),
+                handle.queue(),
+                encoder,
+                Some(base_vertex as u64),
+                &self.vertices[base_vertex..],
+            );
+        } else {
+            vertex_buffer.write(handle.device(), handle.queue(), &self.vertices);
+        }
+        self.vertices.clear();
+
+        std::mem::swap(&mut self.draws_finalized, &mut self.draws);
+        self.draws.clear();
+
+        PathFinalize {
+            instance_buffer: self.instance_buffer.buffer(),
+            draws: &self.draws_finalized,
+        }
+    }
+}
+
 struct EntriesBookkeeping<D> {
     cached: Vec<(buffer::TopicId<D>, buffer::Timestamp)>,
     current: Vec<(buffer::TopicId<D>, buffer::Timestamp)>,
@@ -349,6 +491,10 @@ impl<D> Default for EntriesBookkeeping<D> {
 }
 
 impl<D> EntriesBookkeeping<D> {
+    pub fn reserve(&mut self, additional: usize) {
+        self.current.reserve(additional);
+    }
+
     pub fn push(&mut self, topic: buffer::TopicId<D>, ts: buffer::Timestamp) {
         self.current.push((topic, ts));
     }

@@ -9,6 +9,7 @@ var<storage, read> s_transform_frames: array<TransformFrame>;
 struct Camera {
     mvp: mat4x4<f32>,
     viewport: vec2<f32>,
+    path_mode: u32,
 };
 @group(1) @binding(0)
 var<uniform> u_camera: Camera;
@@ -19,6 +20,9 @@ struct PointVertex {
 }
 @group(2) @binding(0)
 var<storage, read> s_point_cloud: array<PointVertex>;
+
+@group(3) @binding(0)
+var<storage, read> s_path_vertices: array<PointVertex>;
 
 // TODO: batch vertex input in SSBO
 struct MeshVertex {
@@ -36,6 +40,14 @@ struct MeshInstance {
 struct PointCloudInstance {
     @location(0) frame: u32,
     @location(1) size_px: f32,
+};
+
+struct PathInstance {
+    @location(0) frame: u32,
+    @location(1) width: f32,
+    @location(2) first_index: u32,
+    @location(3) last_index: u32,
+    @location(4) normal: vec3<f32>,
 };
 
 struct VertexOutput {
@@ -82,6 +94,14 @@ fn reconstruct_transform(tf_rotation: vec4<f32>, tf_scale: vec3<f32>, tf_transla
     );
 }
 
+fn corner_of(vertex_index: u32) -> vec2<f32> {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
+    );
+    return corners[vertex_index];
+}
+
 @vertex
 fn vs_mesh(
     vin: MeshVertex,
@@ -105,12 +125,8 @@ fn vs_point_cloud(
     let frame = s_transform_frames[iin.frame];
     let frame_tf = reconstruct_transform(frame.rotation, vec3<f32>(1.0, 1.0, 1.0), frame.translation);
 
-    var corners = array<vec2<f32>, 6>(
-        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
-        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
-    );
     let point = s_point_cloud[vertex_index / 6u];
-    let corner = corners[vertex_index % 6u];
+    let corner = corner_of(vertex_index % 6u);
 
     let clip = u_camera.mvp * frame_tf * vec4<f32>(point.position, 1.0);
 
@@ -123,6 +139,23 @@ fn vs_point_cloud(
     let clip_offset = corner * iin.size_px / u_camera.viewport * clip.w;
     out.clip_position = clip + vec4<f32>(clip_offset, 0.0, 0.0);
     out.color = point.color;
+    return out;
+}
+
+// TODO: u_camera.path_mode
+@vertex
+fn vs_path(
+    @builtin(vertex_index) vertex_index: u32,
+    iin: PathInstance,
+) -> VertexOutput {
+    let frame = s_transform_frames[iin.frame];
+    let frame_tf = reconstruct_transform(frame.rotation, vec3<f32>(1.0, 1.0, 1.0), frame.translation);
+
+    let path_vertex = s_path_vertices[vertex_index / 6u];
+    let corner = corner_of(vertex_index % 6u);
+
+    var out: VertexOutput;
+    // TODO
     return out;
 }
 

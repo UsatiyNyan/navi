@@ -6,6 +6,7 @@ pub struct UnlitBindings {
     transform_frames_buffer: GpuBufferWithBinding<transform::GpuTransform>,
     camera_buffer: GpuBufferWithBinding<camera::CameraUniform>,
     point_cloud_buffer: GpuBufferWithBinding<vertex::UnlitVertex>,
+    path_vertex_buffer: GpuBufferWithBinding<vertex::UnlitVertex>,
 }
 
 impl UnlitBindings {
@@ -26,10 +27,16 @@ impl UnlitBindings {
             "Point Cloud",
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
+        let path_vertex_buffer = GpuBufferWithBinding::<vertex::UnlitVertex>::new(
+            device,
+            "Path Vertex",
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
         Self {
             transform_frames_buffer,
             camera_buffer,
             point_cloud_buffer,
+            path_vertex_buffer,
         }
     }
 
@@ -55,6 +62,10 @@ impl UnlitBindings {
     pub fn point_cloud_buffer_mut(&mut self) -> &mut GpuBufferWithBinding<vertex::UnlitVertex> {
         &mut self.point_cloud_buffer
     }
+
+    pub fn path_vertex_buffer_mut(&mut self) -> &mut GpuBufferWithBinding<vertex::UnlitVertex> {
+        &mut self.path_vertex_buffer
+    }
 }
 
 impl ext::Bindings for UnlitBindings {
@@ -62,6 +73,7 @@ impl ext::Bindings for UnlitBindings {
         render_pass.set_bind_group(0, self.transform_frames_buffer.binding().bind_group(), &[]);
         render_pass.set_bind_group(1, self.camera_buffer.binding().bind_group(), &[]);
         render_pass.set_bind_group(2, self.point_cloud_buffer.binding().bind_group(), &[]);
+        render_pass.set_bind_group(3, self.path_vertex_buffer.binding().bind_group(), &[]);
     }
 
     fn create_pipeline_layout(&self, device: &wgpu::Device) -> wgpu::PipelineLayout {
@@ -71,6 +83,7 @@ impl ext::Bindings for UnlitBindings {
                 Some(self.transform_frames_buffer.binding().bind_group_layout()),
                 Some(self.camera_buffer.binding().bind_group_layout()),
                 Some(self.point_cloud_buffer.binding().bind_group_layout()),
+                Some(self.path_vertex_buffer.binding().bind_group_layout()),
             ],
             immediate_size: 0,
         })
