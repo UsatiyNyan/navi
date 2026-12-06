@@ -147,7 +147,7 @@ impl Visualization {
             if !enabled {
                 continue;
             }
-            for (_item_ts, item) in tl.query_range_from_end(..=ts) {
+            for (_item_ts, item) in range_from_snapshot(tl, ts, |x| x.update_type) {
                 // TODO: use item_ts, but it might create huge tf buffers
                 if let Some(tf_id) =
                     self.helper
@@ -161,9 +161,6 @@ impl Visualization {
                         item.translation,
                     );
                 }
-                if item.update_type == proto::UpdateType::Snapshot {
-                    break;
-                }
             }
         }
 
@@ -173,16 +170,13 @@ impl Visualization {
             if !enabled {
                 continue;
             }
-            for (item_ts, item) in tl.query_range_from_end(..=ts) {
+            for (item_ts, item) in range_from_snapshot(tl, ts, |x| x.update_type) {
                 if let Some(tf_id) =
                     self.helper
                         .request_tf(&resources.tf_store, &mut tf_batch, item.frame_id, ts)
                 {
                     self.batch_dmesh.push(topic_id, *item_ts, tf_id, &item.mesh);
                 };
-                if item.update_type == proto::UpdateType::Snapshot {
-                    break;
-                }
             }
         }
 
@@ -192,7 +186,7 @@ impl Visualization {
             if !enabled {
                 continue;
             }
-            for (item_ts, item) in tl.query_range_from_end(..=ts) {
+            for (item_ts, item) in range_from_snapshot(tl, ts, |x| x.update_type) {
                 if let Some(tf_id) =
                     self.helper
                         .request_tf(&resources.tf_store, &mut tf_batch, item.frame_id, ts)
@@ -200,9 +194,6 @@ impl Visualization {
                     self.batch_pcl
                         .push(topic_id, *item_ts, tf_id, item.size_px, &item.vertices);
                 };
-                if item.update_type == proto::UpdateType::Snapshot {
-                    break;
-                }
             }
         }
 
@@ -336,7 +327,7 @@ struct RenderHelper {
 }
 
 impl RenderHelper {
-    pub fn request_tf<'a>(
+    fn request_tf<'a>(
         &mut self,
         tf_store: &buffer::TransformStore<transform::Transform>,
         tf_batch: &mut buffer::TransformBatch<'a, transform::Transform>,
@@ -354,4 +345,19 @@ impl RenderHelper {
             None
         }
     }
+}
+
+fn range_from_snapshot<D, G: Fn(&D) -> proto::UpdateType>(
+    tl: &buffer::Timeline<D>,
+    ts: buffer::Timestamp,
+    getter: G,
+) -> impl Iterator<Item = (&buffer::Timestamp, &D)> {
+    let mut start_ts = ts;
+    for (item_ts, item) in tl.query_range_from_end(..=ts) {
+        start_ts = *item_ts;
+        if getter(item) == proto::UpdateType::Snapshot {
+            break;
+        }
+    }
+    tl.query_range(start_ts..=ts)
 }

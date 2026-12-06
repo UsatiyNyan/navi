@@ -78,6 +78,7 @@ impl StaticMesh {
     }
 }
 
+// TODO: batch for dmesh and pcl should be per-topic
 pub struct DynamicMesh {
     instance_buffer: shader::GpuBuffer<instance::MeshInstance>,
     vertex_buffer: shader::GpuBuffer<vertex::UnlitVertex>,
@@ -224,6 +225,7 @@ impl DynamicMesh {
     }
 }
 
+// TODO: batch for dmesh and pcl should be per-topic
 pub struct PointCloud {
     instance_buffer: shader::GpuBuffer<instance::PointCloudInstance>,
     instances: Vec<instance::PointCloudInstance>,

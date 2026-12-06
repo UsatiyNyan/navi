@@ -221,14 +221,11 @@ impl<T: bytemuck::Pod> GpuBufferWithBinding<T> {
             self.binding.rebind(device, self.buffer.resource());
         }
     }
+    #[allow(dead_code)]
     pub fn buffer(&self) -> &GpuBuffer<T> {
         &self.buffer
     }
     pub fn binding(&self) -> &GpuBinding {
         &self.binding
-    }
-
-    pub fn buffer_mut(&mut self) -> &mut GpuBuffer<T> {
-        &mut self.buffer
     }
 }

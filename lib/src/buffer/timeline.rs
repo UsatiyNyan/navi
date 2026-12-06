@@ -34,6 +34,13 @@ impl<T> Timeline<T> {
             .next()
     }
 
+    pub fn query_range<R>(&self, r: R) -> impl Iterator<Item = (&Timestamp, &T)>
+    where
+        R: RangeBounds<Timestamp>,
+    {
+        self.tree.range(r)
+    }
+
     pub fn query_range_from_end<R>(&self, r: R) -> impl DoubleEndedIterator<Item = (&Timestamp, &T)>
     where
         R: RangeBounds<Timestamp>,
