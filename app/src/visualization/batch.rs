@@ -14,9 +14,9 @@ use lib::{buffer, render};
 use std::ops::Range;
 
 pub struct StaticMesh {
-    instance_buffer: shader::GpuBuffer<instance::Instance>,
-    pending: Vec<(mesh::MeshId, instance::Instance)>,
-    staging: Vec<instance::Instance>,
+    instance_buffer: shader::GpuBuffer<instance::MeshInstance>,
+    pending: Vec<(mesh::MeshId, instance::MeshInstance)>,
+    staging: Vec<instance::MeshInstance>,
     ranges: Vec<(mesh::MeshId, Range<u32>)>,
 }
 
@@ -44,7 +44,7 @@ impl StaticMesh {
     ) {
         self.pending.push((
             mesh_id,
-            instance::Instance {
+            instance::MeshInstance {
                 translation: translation.to_array(),
                 frame,
                 rotation: rotation.to_array(),
@@ -79,10 +79,10 @@ impl StaticMesh {
 }
 
 pub struct DynamicMesh {
-    instance_buffer: shader::GpuBuffer<instance::Instance>,
+    instance_buffer: shader::GpuBuffer<instance::MeshInstance>,
     vertex_buffer: shader::GpuBuffer<vertex::UnlitVertex>,
     index_buffer: shader::GpuBuffer<u32>,
-    instances: Vec<instance::Instance>,
+    instances: Vec<instance::MeshInstance>,
     vertices: Vec<vertex::UnlitVertex>,
     indices: Vec<u32>,
     draws: Vec<DynamicMeshDraw>,
@@ -158,7 +158,7 @@ impl DynamicMesh {
         let first_index = self.indices.len() as u32;
 
         self.current_entries.push((topic, ts));
-        self.instances.push(instance::Instance {
+        self.instances.push(instance::MeshInstance {
             translation: glam::Vec3::ZERO.to_array(),
             frame,
             rotation: glam::Quat::IDENTITY.to_array(),

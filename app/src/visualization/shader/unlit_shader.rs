@@ -25,7 +25,7 @@ impl UnlitShader {
                 entry_point: Some("vs_mesh"),
                 buffers: &[
                     Some(vertex::UnlitVertex::desc()),
-                    Some(instance::Instance::desc()),
+                    Some(instance::MeshInstance::desc()),
                 ],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },

@@ -14,12 +14,12 @@ struct Camera {
 var<uniform> u_camera: Camera;
 
 // TODO: batch vertex input in SSBO
-struct VertexInput {
+struct MeshVertex {
     @location(0) position: vec3<f32>,
     @location(1) color: vec4<f32>,
 };
 
-struct InstanceInput {
+struct MeshInstance {
     @location(4) translation: vec3<f32>,
     @location(5) frame: u32,
     @location(6) rotation: vec4<f32>, // quat
@@ -72,8 +72,8 @@ fn reconstruct_transform(tf_rotation: vec4<f32>, tf_scale: vec3<f32>, tf_transla
 
 @vertex
 fn vs_mesh(
-    vin: VertexInput,
-    iin: InstanceInput,
+    vin: MeshVertex,
+    iin: MeshInstance,
 ) -> VertexOutput {
     let frame = s_transform_frames[iin.frame];
     let frame_tf = reconstruct_transform(frame.rotation, vec3<f32>(1.0, 1.0, 1.0), frame.translation);

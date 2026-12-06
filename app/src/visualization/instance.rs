@@ -4,18 +4,18 @@
 // @location(7) scale: vec3<f32>,
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct Instance {
+pub struct MeshInstance {
     pub translation: [f32; 3],
     pub frame: u32,
     pub rotation: [f32; 4],
     pub scale: [f32; 3],
 }
 
-impl Instance {
+impl MeshInstance {
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         use std::mem::size_of;
         wgpu::VertexBufferLayout {
-            array_stride: size_of::<Instance>() as wgpu::BufferAddress,
+            array_stride: size_of::<MeshInstance>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &[
                 wgpu::VertexAttribute {
