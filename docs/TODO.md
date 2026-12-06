@@ -22,8 +22,8 @@ Next, in this order (designs in "Planned: paths and point clouds"):
 - [ ] Generic packed batch: pull `batch::DynamicMesh`'s packing + prefix cache out into a
       batch with an optional index buffer and a vertex or storage target. Used by dmesh,
       path and pcl.
-- [ ] Point cloud, 1px: `PointList` pipeline on the unlit shader.
-- [ ] Point cloud with a point size: `vs_points`, camera-facing quads in clip space.
+- [x] Point cloud, 1px: `PointList` pipeline on the unlit shader.
+- [x] Point cloud with a point size: `vs_points`, camera-facing quads in clip space.
 
 ## Camera
 

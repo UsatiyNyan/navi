@@ -42,3 +42,34 @@ impl MeshInstance {
         }
     }
 }
+
+// @location(0) frame: u32,
+// @location(1) size_px: f32,
+#[repr(C)]
+#[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct PointCloudInstance {
+    pub frame: u32,
+    pub size_px: f32,
+}
+
+impl PointCloudInstance {
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        use std::mem::size_of;
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<MeshInstance>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Uint32,
+                    offset: 0,
+                    shader_location: 0,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32,
+                    offset: size_of::<[f32; 1]>() as wgpu::BufferAddress,
+                    shader_location: 1,
+                },
+            ],
+        }
+    }
+}

@@ -13,12 +13,12 @@ use crate::synthetic;
 use super::app;
 use lib::{buffer, render};
 use mesh::DrawMesh;
-use shader::{UseBindings, UseShader};
+use shader::UseBindings;
 use std::collections::HashSet;
 
 pub struct Visualization {
     shader: shader::UnlitShader,
-    bindings: shader::FrameBindings,
+    bindings: shader::UnlitBindings,
     batch_smesh: batch::StaticMesh,
     batch_dmesh: batch::DynamicMesh,
     depth_texture: texture::Texture,
@@ -41,7 +41,7 @@ impl Visualization {
             znear: 0.1,
             zfar: 100.0,
         };
-        let bindings = shader::FrameBindings::new(handle);
+        let bindings = shader::UnlitBindings::new(handle);
         let shader = shader::UnlitShader::new(handle, &bindings);
         let batch_smesh = batch::StaticMesh::new(handle);
         let batch_dmesh = batch::DynamicMesh::new(handle);
@@ -234,7 +234,7 @@ impl Visualization {
                         multiview_mask: None,
                     });
             render_pass.set_bindings(&self.bindings);
-            render_pass.set_shader(&self.shader);
+            render_pass.set_pipeline(&self.shader.mesh_render_pipeline());
 
             {
                 let (mesh_id_and_range, instance_buffer) = batch_smesh;
@@ -268,6 +268,8 @@ impl Visualization {
                     }
                 }
             }
+
+            render_pass.set_pipeline(&self.shader.point_cloud_render_pipeline());
         }
 
         Ok(())

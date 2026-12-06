@@ -237,3 +237,8 @@ impl DynamicMesh {
         }
     }
 }
+
+pub struct PointCloud {
+    instance_buffer: shader::GpuBuffer<instance::PointCloudInstance>,
+    vertex_buffer: shader::GpuBuffer<vertex::UnlitVertex>,
+}

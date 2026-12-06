@@ -13,6 +13,13 @@ struct Camera {
 @group(1) @binding(0)
 var<uniform> u_camera: Camera;
 
+struct PointVertex {
+    position: vec3<f32>,
+    color: vec4<f32>,
+}
+@group(2) @binding(0)
+var<storage, read> s_point_cloud: array<PointVertex>;
+
 // TODO: batch vertex input in SSBO
 struct MeshVertex {
     @location(0) position: vec3<f32>,
@@ -24,6 +31,11 @@ struct MeshInstance {
     @location(5) frame: u32,
     @location(6) rotation: vec4<f32>, // quat
     @location(7) scale: vec3<f32>,
+};
+
+struct PointCloudInstance {
+    @location(0) frame: u32,
+    @location(1) size_px: f32,
 };
 
 struct VertexOutput {
@@ -82,6 +94,35 @@ fn vs_mesh(
     var out: VertexOutput;
     out.clip_position = u_camera.mvp * frame_tf * instance_tf * vec4<f32>(vin.position, 1.0);
     out.color = vin.color;
+    return out;
+}
+
+@vertex
+fn vs_point_cloud(
+    @builtin(vertex_index) vertex_index: u32,
+    iin: PointCloudInstance,
+) -> VertexOutput {
+    let frame = s_transform_frames[iin.frame];
+    let frame_tf = reconstruct_transform(frame.rotation, vec3<f32>(1.0, 1.0, 1.0), frame.translation);
+
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
+    );
+    let point = s_point_cloud[vertex_index / 6u];
+    let corner = corners[vertex_index % 6u];
+
+    let clip = u_camera.mvp * frame_tf * vec4<f32>(point.position, 1.0);
+
+    var out: VertexOutput;
+    // 1px = 2 / u_camera.viewport
+    // halfsize = iin.size_px / 2
+    // halfsize * 1px = iin.size_px / u_camer.viewport
+    // perspective divide calculate ndc = clip.xyz / clip.w, so to cancel perspective clip_offset * clip.w, so:
+    // (clip.xy + clip_offset * clip.w) / clip.w = clip_ndc + offset
+    let clip_offset = corner * iin.size_px / u_camera.viewport * clip.w;
+    out.clip_position = clip + vec4<f32>(clip_offset, 0.0, 0.0);
+    out.color = point.color;
     return out;
 }
 
