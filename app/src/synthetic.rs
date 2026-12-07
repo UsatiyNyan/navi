@@ -71,6 +71,16 @@ const ROW_PCL: f32 = -0.2;
 const ROW_PATH: f32 = -0.8;
 const PHASE_COLORS: [[u8; 4]; CYCLE_STEPS] = [R, G, B, [255, 255, 0, 255]];
 
+// Path join test topics, sent once (Snapshot) in `update`: two rows under the wall, one cell
+// per case, left to right. `best` should look alike with SDF and miter joins, `worst` holds
+// the cases where they differ or break (see "Planned: paths" in docs/TODO.md).
+const JOINS_CELL: f32 = 0.6;
+const ROW_JOINS_BEST: f32 = -1.4;
+const ROW_JOINS_WORST: f32 = -2.0;
+const JOINS_WIDTH: f32 = 0.05;
+
+type Polyline = Vec<(glam::Vec3, [u8; 4])>;
+
 pub(crate) fn live(now: buffer::Timestamp) -> Vec<BufferPayload> {
     let mut payloads = vec![metadata(now), update(now)];
     payloads.extend(steps(now));
@@ -189,6 +199,33 @@ fn update(now: buffer::Timestamp) -> BufferPayload {
     );
     let dynamic_meshes = fbb.create_vector(&[dynamic_mesh]);
 
+    let paths = [
+        ("/test/path/best", ROW_JOINS_BEST, best_joins()),
+        ("/test/path/worst", ROW_JOINS_WORST, worst_joins()),
+    ]
+    .map(|(topic, row, cells)| {
+        let (points, starts) = pack_joins(row, cells);
+        let topic_id = fbb.create_string(topic);
+        let frame_id = fbb.create_string("/base_link");
+        let vertices = fbb.create_vector(&points);
+        let starts = fbb.create_vector(&starts);
+        let normal = proto::FVec3::new(0.0, 0.0, 1.0);
+        proto::Path::create(
+            &mut fbb,
+            &proto::PathArgs {
+                ts: Some(&ts),
+                topic_id: Some(topic_id),
+                update_type: proto::UpdateType::Snapshot,
+                frame_id: Some(frame_id),
+                normal: Some(&normal),
+                width: JOINS_WIDTH,
+                vertices: Some(vertices),
+                starts: Some(starts),
+            },
+        )
+    });
+    let paths = fbb.create_vector(&paths);
+
     let update = proto::Update::create(
         &mut fbb,
         &proto::UpdateArgs {
@@ -196,6 +233,7 @@ fn update(now: buffer::Timestamp) -> BufferPayload {
             poses: Some(poses),
             static_meshes: Some(static_meshes),
             dynamic_meshes: Some(dynamic_meshes),
+            paths: Some(paths),
             ..Default::default()
         },
     );
@@ -395,6 +433,160 @@ fn step(now: buffer::Timestamp, phase: usize) -> BufferPayload {
     finish(fbb, proto::Body::Update, update.as_union_value())
 }
 
+// Cells in local coordinates: x in 0..0.4, y around 0, the ribbon plane is z = 0 (normal +z).
+// Segments are long against JOINS_WIDTH and the ribbon stays in its plane.
+fn best_joins() -> Vec<Vec<Polyline>> {
+    vec![
+        // collinear: joins with no bend at all
+        vec![solid(
+            R,
+            (0..5).map(|i| glam::vec3(0.1 * i as f32, 0.0, 0.0)),
+        )],
+        // gentle arc: ~4° per joint
+        vec![solid(
+            G,
+            arc(
+                glam::vec3(0.2, -0.48, 0.0),
+                0.5,
+                std::f32::consts::FRAC_PI_2 + 0.4,
+                std::f32::consts::FRAC_PI_2 - 0.4,
+                12,
+            ),
+        )],
+        // one moderate bend (~43°)
+        vec![solid(
+            B,
+            [
+                glam::vec3(0.0, -0.04, 0.0),
+                glam::vec3(0.2, 0.04, 0.0),
+                glam::vec3(0.4, -0.04, 0.0),
+            ],
+        )],
+        // right angles: sharp miter vs round SDF, both well inside the miter limit
+        vec![solid(
+            R,
+            [
+                glam::vec3(0.0, -0.1, 0.0),
+                glam::vec3(0.0, 0.1, 0.0),
+                glam::vec3(0.4, 0.1, 0.0),
+                glam::vec3(0.4, -0.1, 0.0),
+            ],
+        )],
+    ]
+}
+
+fn worst_joins() -> Vec<Vec<Polyline>> {
+    vec![
+        // hairpins (~163°) past the miter limit, and an exact reversal (k = 0)
+        vec![
+            solid(
+                R,
+                [
+                    glam::vec3(0.0, -0.09, 0.0),
+                    glam::vec3(0.4, -0.03, 0.0),
+                    glam::vec3(0.0, 0.03, 0.0),
+                ],
+            ),
+            solid(
+                G,
+                [
+                    glam::vec3(0.0, 0.1, 0.0),
+                    glam::vec3(0.4, 0.1, 0.0),
+                    glam::vec3(0.15, 0.1, 0.0),
+                ],
+            ),
+        ],
+        // segments shorter than the width (~0.042): miter folds over
+        vec![solid(
+            B,
+            arc(
+                glam::vec3(0.2, 0.0, 0.0),
+                0.08,
+                0.0,
+                1.5 * std::f32::consts::PI,
+                10,
+            ),
+        )],
+        // duplicate points at a bend and at the end (zero-length segments and neighbours)
+        vec![solid(
+            G,
+            [
+                glam::vec3(0.0, 0.0, 0.0),
+                glam::vec3(0.2, 0.0, 0.0),
+                glam::vec3(0.2, 0.0, 0.0),
+                glam::vec3(0.3, 0.1, 0.0),
+                glam::vec3(0.4, 0.0, 0.0),
+                glam::vec3(0.4, 0.0, 0.0),
+            ],
+        )],
+        // middle segment parallel to the normal: side fallback axis, sides may flip
+        vec![solid(
+            R,
+            [
+                glam::vec3(0.0, 0.0, 0.0),
+                glam::vec3(0.15, 0.0, 0.0),
+                glam::vec3(0.15, 0.0, 0.2),
+                glam::vec3(0.4, 0.0, 0.2),
+            ],
+        )],
+        // helix around x, 2 turns: bends out of the ribbon plane
+        vec![solid(
+            B,
+            (0..=16).map(|i| {
+                let a = 2.0 * std::f32::consts::TAU * i as f32 / 16.0;
+                glam::vec3(0.4 * i as f32 / 16.0, 0.06 * a.cos(), 0.06 * a.sin())
+            }),
+        )],
+        // color gradient across a 90° bend: SDF overlap seam vs shared miter vertices
+        vec![vec![
+            (glam::vec3(0.0, 0.1, 0.0), R),
+            (glam::vec3(0.2, -0.1, 0.0), G),
+            (glam::vec3(0.4, 0.1, 0.0), B),
+        ]],
+        // a single point (skipped by the batch) and a single segment (two caps, no join)
+        vec![
+            solid(G, [glam::vec3(0.0, 0.0, 0.0)]),
+            solid(G, [glam::vec3(0.2, -0.05, 0.0), glam::vec3(0.4, 0.05, 0.0)]),
+        ],
+    ]
+}
+
+// one cell per JOINS_CELL from SNAPSHOT_X on `row`, one start per polyline
+fn pack_joins(row: f32, cells: Vec<Vec<Polyline>>) -> (Vec<proto::UnlitVertex>, Vec<u32>) {
+    let mut points = Vec::new();
+    let mut starts = Vec::new();
+    for (i, cell) in cells.into_iter().enumerate() {
+        let origin = glam::vec3(SNAPSHOT_X + JOINS_CELL * i as f32, row, 0.0);
+        for polyline in cell {
+            starts.push(points.len() as u32);
+            points.extend(
+                polyline
+                    .into_iter()
+                    .map(|(p, color)| vertex(origin + p, color)),
+            );
+        }
+    }
+    (points, starts)
+}
+
+fn solid(color: [u8; 4], points: impl IntoIterator<Item = glam::Vec3>) -> Polyline {
+    points.into_iter().map(|p| (p, color)).collect()
+}
+
+// `n` points from angle `from` to `to` (radians, counterclockwise from +x) in the z = 0 plane
+fn arc(
+    center: glam::Vec3,
+    radius: f32,
+    from: f32,
+    to: f32,
+    n: usize,
+) -> impl Iterator<Item = glam::Vec3> {
+    (0..n).map(move |i| {
+        let a = from + (to - from) * i as f32 / (n - 1) as f32;
+        center + radius * glam::vec3(a.cos(), a.sin(), 0.0)
+    })
+}
+
 fn finish(
     mut fbb: FlatBufferBuilder,
     body_type: proto::Body,
@@ -545,6 +737,32 @@ mod tests {
         assert_eq!(drawn(d, "/test/dmesh/incremental", |x| x.update_type), n);
         assert_eq!(drawn(p, "/test/pcl/incremental", |x| x.update_type), n);
         assert_eq!(drawn(l, "/test/path/incremental", |x| x.update_type), n);
+    }
+
+    #[test]
+    fn join_paths_have_one_start_per_polyline() {
+        let mut resources = app::Resources::default();
+        for payload in live(buffer::Timestamp::now()) {
+            app::ingest(&mut resources, payload).unwrap();
+        }
+
+        let l = &resources.path_topics;
+        for (topic, cells) in [
+            ("/test/path/best", best_joins()),
+            ("/test/path/worst", worst_joins()),
+        ] {
+            let tl = l.get(l.lookup(topic).unwrap());
+            let (_, path) = tl.query_range_from_end(..).next().unwrap();
+            let polylines: Vec<usize> = cells.iter().flatten().map(Vec::len).collect();
+            assert_eq!(path.starts.len(), polylines.len(), "{topic}");
+            assert_eq!(
+                path.vertices.len(),
+                polylines.iter().sum::<usize>(),
+                "{topic}"
+            );
+            assert_eq!(path.starts[0], 0, "{topic}");
+            assert!(path.starts.windows(2).all(|w| w[0] < w[1]), "{topic}");
+        }
     }
 
     #[test]
