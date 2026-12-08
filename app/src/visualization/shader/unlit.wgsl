@@ -9,11 +9,11 @@ struct Camera {
 }
 struct PointVertex {
     position: vec3<f32>,
-    color: vec4<f32>,
+    color: u32,
 }
 struct MeshVertex {
     @location(0) position: vec3<f32>,
-    @location(1) color: vec4<f32>,
+    @location(1) @interpolate(flat) color: u32,
 }
 struct MeshInstance {
     @location(4) translation: vec3<f32>,
@@ -126,7 +126,7 @@ fn vs_mesh(
 
     let out = VertexOutput(
         u_camera.mvp * frame_tf * instance_tf * vec4<f32>(vin.position, 1.0),
-        vin.color
+        unpack4x8unorm(vin.color)
     );
     return out;
 }
@@ -151,7 +151,7 @@ fn vs_point_cloud(
     let clip_offset = corner * iin.size_px / u_camera.viewport * clip.w;
     let out = VertexOutput(
         clip + vec4<f32>(clip_offset, 0.0, 0.0),
-        point.color
+        unpack4x8unorm(point.color)
     );
     return out;
 }
@@ -174,13 +174,13 @@ fn path_side(t: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 }
 
 struct PathSegment {
-    color: vec4<f32>,
     dir: vec3<f32>,
     side: vec3<f32>,
     endpoint: vec3<f32>,
     corner: vec2<f32>,
     len: f32,
     index: u32,
+    color: u32,
     is_valid: bool,
     is_cap: bool,
 }
@@ -259,7 +259,7 @@ fn vs_path_miter(
     let pos = ps.endpoint + m * (ps.corner.y * l);
 
     out.clip_position = to_clip(pos);
-    out.color = ps.color;
+    out.color = unpack4x8unorm(ps.color);
     return out;
 }
 
@@ -284,7 +284,7 @@ fn vs_path_sdf(
     out.lh = vec2<f32>(ps.len, h);
 
     out.clip_position = to_clip(pos);
-    out.color = ps.color;
+    out.color = unpack4x8unorm(ps.color);
     return out;
 }
 

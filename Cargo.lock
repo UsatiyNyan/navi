@@ -157,6 +157,7 @@ dependencies = [
  "jiff",
  "lib",
  "log",
+ "naga",
  "proto",
  "tokio",
  "wasm-bindgen",

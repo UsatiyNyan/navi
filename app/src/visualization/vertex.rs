@@ -3,23 +3,12 @@ pub trait Vertex: bytemuck::Pod + bytemuck::Zeroable {
 }
 
 // @location(0) position: vec3<f32>,
-// @location(1) color: vec3<f32>,
+// @location(1) color: u32,
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct UnlitVertex {
     pub position: [f32; 3],
-    pub padding0: u32,
-    pub color: [f32; 4],
-}
-
-impl UnlitVertex {
-    pub fn new(position: [f32; 3], color: [f32; 4]) -> Self {
-        Self {
-            position,
-            padding0: 0,
-            color,
-        }
-    }
+    pub color: u32,
 }
 
 impl From<&proto::UnlitVertex> for UnlitVertex {
@@ -28,8 +17,7 @@ impl From<&proto::UnlitVertex> for UnlitVertex {
         let c = v.color();
         Self {
             position: [p.x(), p.y(), p.z()],
-            padding0: 0,
-            color: [c.r(), c.g(), c.b(), c.a()].map(|x| (x as f32) / 255.0),
+            color: u32::from_le_bytes([c.r(), c.g(), c.b(), c.a()]),
         }
     }
 }
@@ -47,8 +35,8 @@ impl Vertex for UnlitVertex {
                     shader_location: 0,
                 },
                 wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x4,
-                    offset: size_of::<[f32; 4]>() as wgpu::BufferAddress,
+                    format: wgpu::VertexFormat::Uint32,
+                    offset: size_of::<[f32; 3]>() as wgpu::BufferAddress,
                     shader_location: 1,
                 },
             ],

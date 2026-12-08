@@ -223,3 +223,21 @@ impl UnlitShader {
         &self.path_miter_render_pipeline
     }
 }
+
+#[cfg(test)]
+mod tests {
+    // wgpu only compiles WGSL at pipeline creation; this catches parse and validation errors
+    // without a device. Entry point I/O and bind group layouts are still checked by wgpu.
+    #[test]
+    fn unlit_wgsl_validates() {
+        let source = include_str!("./unlit.wgsl");
+        let module = naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string_with_path(source, "unlit.wgsl")));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::default(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string_with_path(source, "unlit.wgsl")));
+    }
+}
