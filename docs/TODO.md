@@ -5,14 +5,11 @@ Open action items, then designs for planned work. How things work today is in
 
 ## Render
 
-- [ ] Streamed geometry, left: path miter joins (SDF joins are drawn). Steps below.
 - [ ] Materials (`GpuMesh` has none; an enum over vertex layouts at the mesh level, so one `MeshStore` keeps one interner).
 
-Next, in this order (design in "Planned: paths"):
-- [ ] Miter variant: the `u_camera.path_mode == 1` branch of `vs_path` (empty, so `pos` stays 0).
-- [ ] Runtime toggle of `Camera::path_mode` (set once to `PathMode::SDF` in `Visualization::new`).
-- [ ] Path mode as pipelines, not a uniform: two vertex entry points sharing a helper (`vs_path_sdf` → `PathOutput` + `fs_path`, `vs_path_miter` → `VertexOutput` + `fs_main`), two path pipelines, the toggle is `set_pipeline`. Drops `path_mode` from `CameraUniform` and the `FRAGMENT` visibility in `GpuBinding::new` (all bindings get it today, only the camera needed it). An `override` constant fits where only a branch differs.
-- [ ] `UnlitVertex` color as packed rgba8 `u32` (`u32::from_le_bytes([r, g, b, a])`): 32 → 16 bytes, no padding field. WGSL `PointVertex { position: vec3<f32>, color: u32 }` + `unpack4x8unorm`; mesh vertex attribute `Unorm8x4`. Halves the pcl and path buffers and uploads.
+Next, in this order (path design in "Paths"):
+- [ ] Path mode toggle: a message that sets `Model::path_mode` (`PathMode::SDF` at init; render picks the path pipeline from it).
+- [ ] `GpuBinding::new` gives every binding `VERTEX | FRAGMENT` visibility, but no fragment shader reads a binding any more (the path mode is a pipeline now). Back to `VERTEX`.
 - [ ] Offsets in `EntriesBookkeeping`: each entry stores its start offset, `(topic, ts, O)` (`O` is the first vertex for pcl and path, first vertex + first index for dmesh), compared by `(topic, ts)` only, since equal prefixes have equal offsets. `finalize` returns the first changed entry's offset (`None` = all cached), so the upload no longer reads `draws[cached_count]` and draws are a plain per-batch `Vec`. Path then goes back to one entry per item with several draws (today it pushes one entry per polyline to keep `draws[cached_count]` in step). Buffers and instances stay per batch, not generic.
 - [ ] Per-topic packed ranges in the dmesh and pcl batches. Entries are concatenated across topics and the cache keeps only the longest unchanged prefix, so only appends to the last topic are cheap: an append to an earlier topic re-uploads every topic after it.
 
@@ -99,7 +96,7 @@ snap and picking, in that order (open questions 2–5 in [ARCHITECTURE.md](ARCHI
 - [ ] GPU device loss: needs the sink → publisher request (above) and a lost state in `GpuState`; until then a device loss means blank static meshes.
 - [ ] Benchmark `TransformBatch` with `MEMOIZE` true vs false and pick the alias's default.
 - [ ] Floating origin for large coordinates (UTM etc.): subtract the followed pose (or the camera target) in f64 before the `GpuTransform` f32 cast.
-- [ ] Path with its width in pixels: a screen-space variant of `vs_path`. (A width set in the UI is already free: it's `PathInstance.width`.)
+- [ ] Path with its width in pixels: a screen-space variant of the path vertex shaders. (A width set in the UI is already free: it's `PathInstance.width`.)
 - [ ] Skip redraws when nothing changes (measure first). See "Skipping redraws".
 - [ ] `batch::DynamicMesh::push`: decide per entry whether it's in the cached prefix and skip the CPU copy. Arenas / ring buffers for VB/IB (TODO at the top of `batch.rs`) only if profiling asks.
 - [ ] Extrapolation past the last tf sample (we hold instead), max age for stale edges.
@@ -109,15 +106,15 @@ snap and picking, in that order (open questions 2–5 in [ARCHITECTURE.md](ARCHI
 
 ---
 
-## Planned: paths
+## Paths
 
 World-space ribbon expanded in the shader; nothing is expanded on the CPU, so stored and uploaded data stays at the original points, and a width set in the UI is free. Two join variants on the same buffers, compared side by side for looks: SDF (round joins) and miter (flat joins). Both have butt caps.
 
-In place (`batch::Path`, `path_vertex_buffer` at group 3, path pipeline):
-- Points: packed `UnlitVertex` in a storage buffer, as for the point cloud (`GpuBufferWithBinding::extend` rebinds on realloc). `starts` stays on the CPU.
+In place (`batch::Path`, `path_vertex_buffer` at group 3, two path pipelines):
+- Points: packed `UnlitVertex` (16 bytes) in a storage buffer, as for the point cloud (`GpuBufferWithBinding::extend` rebinds on realloc). `starts` stays on the CPU.
 - `push` spreads an item into one entry, one `PathInstance` and one `PathDraw` per polyline. A polyline is skipped if it has < 2 points or its `starts` are backwards or past the item's point count (`starts` come from the wire unchecked). The item's points are appended only if at least one polyline was kept, so equal entries mean equal vertex layout.
 - `PathDraw { base_vertex, first_vertex, last_vertex }` (global, `last` inclusive), drawn as `6 * first .. 6 * last`, instance `k..k+1`: one quad per segment.
-- Pipeline: `cull_mode: None` (a world-space ribbon's winding flips with the viewing side).
+- Pipelines: `vs_path_sdf` + `fs_path_sdf` and `vs_path_miter` + `fs_main`, chosen by `Model::path_mode`; both `cull_mode: None` (a world-space ribbon's winding flips with the viewing side).
 
 ### Shader math
 
@@ -147,15 +144,15 @@ At a joint `J`, segment A comes in and B goes out, with side vectors `s_a`, `s_b
 - Length: the bend angle `θ` (between the directions) is also the angle between `s_a` and `s_b` (sides are the directions turned 90° in the ribbon plane), so `m` is `θ/2` from `s_a`. `J + ℓ·m` lies on A's edge when its projection onto `s_a` is `h`: `ℓ·cos(θ/2) = h`, `ℓ = h / cos(θ/2)`. Straight: `ℓ = h`; 90°: `1.41·h`; toward 180°: `∞` (the spike).
 - No trig: two unit vectors at angle `θ` sum to length `2·cos(θ/2)` (diagonal of a unit rhombus). So with `k = |s_a + s_b|`: `m = (s_a + s_b) / k`, `ℓ = 2h / k`.
 - Example (`h = 1`, `n = +z`, A along `+x` then B along `+y`, `J = 0`): `s_a = (0, -1)`, `s_b = (1, 0)`, `k = √2`, `m = (0.707, -0.707)`, `ℓ = 1.414`. Outer corner `(1, -1)` is on A's edge `y = -1` and B's edge `x = 1`; inner corner `(-1, 1)` on `y = 1` and `x = -1`.
-- Miter limit: `k < 2 / limit` (e.g. `limit = 4`, so `ℓ ≤ 4h`) → `m = s`, `ℓ = h`, a butt end at this joint (the wedge gap comes back there). Check before dividing: an exact reversal has `k = 0`.
+- Miter limit: `k < 2 / limit` (`limit = 8` in `vs_path_miter`, so `ℓ ≤ 8h`) → `m = s`, `ℓ = h`, a butt end at this joint (the wedge gap comes back there). Check before dividing: an exact reversal has `k = 0`.
 
-Per vertex in `vs_path` (it knows its segment and, from `corner.x`, its end):
+Per vertex in `vs_path_miter` (it knows its segment and, from `corner.x`, its end):
 1. The other segment at this end: at `p0` the previous one, `P(segment_index - 1) → P(segment_index)`; at `p1` the next one, `P(segment_index + 1) → P(segment_index + 2)`.
 2. Cap (or zero-length neighbour): there is none, `m = s`, `ℓ = h`. That's the butt cap, the same `is_cap` test.
 3. Else the neighbour's side with the same `side()`, `k = |s + s_neighbour|`, the limit check, then `m`, `ℓ`.
 4. `pos = e + m * (corner.y * ℓ)`.
 
-Both segments at `J` use the same two directions, and `s_a + s_b` is symmetric, so A's end corners and B's start corners come out identical: no gap, no overlap. Color as is, no discard; `uv` and `lh` stay 0, so `fs_path`'s test (`|q| = 0 > 0`) never discards.
+Both segments at `J` use the same two directions, and `s_a + s_b` is symmetric, so A's end corners and B's start corners come out identical: no gap, no overlap. Fragment: `fs_main`, no discard.
 
 Known limits:
 - A duplicate point is a break on purpose: in miter mode both segments around it see a zero-length neighbour and end flat there (a notch at a bend); SDF still draws a round join there, as the two capsules overlap.
@@ -225,5 +222,10 @@ Pays off only for sparse logs, slow playback and `Paused`.
 - [x] Path normal: `Path.normal: None` resolves to `Model::world_up` when pushed to
       `batch::Path`.
 - [x] `PathInstance { frame, width, first_vertex, last_vertex, normal }`: the polyline's global, inclusive vertex bounds, copied from `PathDraw` in `push` (caps and neighbour checks).
-- [x] SDF path joins: `vs_path` expands each segment in world space (by `h` past joins, not past caps) and outputs `uv` (along, across) and flat `lh` (`L`, `h`); `fs_path` discards outside the capsule. Round joins, butt caps.
+- [x] Paths drawn (design in "Paths"), the last streamed geometry type.
+- [x] SDF path joins: `vs_path_sdf` expands each segment in world space (by `h` past joins, not past caps) and outputs `uv` (along, across) and flat `lh` (`L`, `h`); `fs_path_sdf` discards outside the capsule. Round joins, butt caps.
+- [x] Miter path joins: `vs_path_miter` puts both segments' corners at a joint on `J ± ℓ·m` from the two sides; caps, zero-length neighbours and joints past the limit fall back to a butt end.
+- [x] Path mode as pipelines: one path pipeline per mode, the vertex entry points share the segment setup; `path_mode` is on `Model`, not in `CameraUniform`.
+- [x] `UnlitVertex { position: [f32; 3], color: u32 }`, 16 bytes: color is packed rgba8 (`u32::from_le_bytes([r, g, b, a])`), unpacked with `unpack4x8unorm` in every vertex shader (the mesh attribute is `Uint32`).
+- [x] `just checks` validates `unlit.wgsl` with naga first (`unlit_wgsl_validates`, naga as a dev-dependency at wgpu's version). Stage I/O and bind group layouts are still checked only by wgpu at pipeline creation.
 - [x] Join test paths: `/test/path/best` (collinear, gentle arc, 43° bend, right angles) and `/test/path/worst` (hairpins and an exact reversal, segments shorter than the width, duplicate points, a segment parallel to the normal, a helix, a color gradient across a bend, a single point and a single segment), sent once from `synthetic::update`.

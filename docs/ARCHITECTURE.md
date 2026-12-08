@@ -340,7 +340,7 @@ real subsystems off it.**
 | 3 | Effects + a fake source | effects done; the synthetic source runs once at init (no timer yet) |
 | 4 | First geometry with a real VP matrix | done |
 | 5 | Camera as control state: orbit, then fly, then fly→orbit + picking | not started |
-| 6 | Time-indexed buffer layer, ingest, rendering at the cursor | stores, ingest, transforms, static + dynamic meshes, point clouds, cursor, follow pose, pose gizmos done; paths, eviction open |
+| 6 | Time-indexed buffer layer, ingest, rendering at the cursor | stores, ingest, transforms, static + dynamic meshes, point clouds, paths (SDF and miter joins), cursor, follow pose, pose gizmos done; eviction open |
 | 7 | UI chrome: `Element` tree over the viewport | not started |
 
 Camera sub-order: single-mode orbit → both modes in isolation → orbit→fly → fly→orbit
