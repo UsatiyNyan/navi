@@ -9,7 +9,6 @@ Open action items, then designs for planned work. How things work today is in
 
 Next, in this order (path design in "Paths"):
 - [ ] Path mode toggle: a message that sets `Model::path_mode` (`PathMode::SDF` at init; render picks the path pipeline from it).
-- [ ] `GpuBinding::new` gives every binding `VERTEX | FRAGMENT` visibility, but no fragment shader reads a binding any more (the path mode is a pipeline now). Back to `VERTEX`.
 - [ ] Offsets in `EntriesBookkeeping`: each entry stores its start offset, `(topic, ts, O)` (`O` is the first vertex for pcl and path, first vertex + first index for dmesh), compared by `(topic, ts)` only, since equal prefixes have equal offsets. `finalize` returns the first changed entry's offset (`None` = all cached), so the upload no longer reads `draws[cached_count]` and draws are a plain per-batch `Vec`. Path then goes back to one entry per item with several draws (today it pushes one entry per polyline to keep `draws[cached_count]` in step). Buffers and instances stay per batch, not generic.
 - [ ] Per-topic packed ranges in the dmesh and pcl batches. Entries are concatenated across topics and the cache keeps only the longest unchanged prefix, so only appends to the last topic are cheap: an append to an earlier topic re-uploads every topic after it.
 
