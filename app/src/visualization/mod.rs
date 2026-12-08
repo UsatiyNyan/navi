@@ -39,7 +39,7 @@ impl Visualization {
             target: glam::Vec3::Z,
             up: glam::Vec3::Y,
             viewport: viewport_from_config(config),
-            fovy: 45.0,
+            fovy: 90.0f32.to_radians(),
             znear: 0.1,
             zfar: 100.0,
         };

@@ -3,22 +3,11 @@
 Open action items, then designs for planned work. How things work today is in
 [ARCHITECTURE.md](ARCHITECTURE.md); its "Open questions" are decisions still to make.
 
-## Render
-
-- [ ] Materials (`GpuMesh` has none; an enum over vertex layouts at the mesh level, so one `MeshStore` keeps one interner).
-
-Next, in this order (path design in "Paths"):
-- [ ] Path mode toggle: a message that sets `Model::path_mode` (`PathMode::SDF` at init; render picks the path pipeline from it).
-- [ ] Offsets in `EntriesBookkeeping`: each entry stores its start offset, `(topic, ts, O)` (`O` is the first vertex for pcl and path, first vertex + first index for dmesh), compared by `(topic, ts)` only, since equal prefixes have equal offsets. `finalize` returns the first changed entry's offset (`None` = all cached), so the upload no longer reads `draws[cached_count]` and draws are a plain per-batch `Vec`. Path then goes back to one entry per item with several draws (today it pushes one entry per polyline to keep `draws[cached_count]` in step). Buffers and instances stay per batch, not generic.
-- [ ] Per-topic packed ranges in the dmesh and pcl batches. Entries are concatenated across topics and the cache keeps only the longest unchanged prefix, so only appends to the last topic are cheap: an append to an earlier topic re-uploads every topic after it.
-
 ## Camera
 
 Camera as control state; one mode first (orbit), then the two-mode machine, the fly↔orbit
 snap and picking, in that order (open questions 2–5 in [ARCHITECTURE.md](ARCHITECTURE.md)).
 
-- [ ] `fovy: 45.0` in `Visualization::new` goes to glam's `perspective`, which takes
-      radians (45 rad ≈ a 58° view). Use `45f32.to_radians()`.
 - [ ] Pointer drag → orbit around `target`.
 - [ ] Keyboard movement.
 
@@ -62,6 +51,15 @@ snap and picking, in that order (open questions 2–5 in [ARCHITECTURE.md](ARCHI
   - [ ] default `camera_offset` from `world_up` ("behind and above" assumes `Y` up)
   - [ ] publisher declares it: append an up field to `LogMetadata` in `navi.fbs`, and
         `Ingested` carries it to the Model
+
+## Render
+
+- [ ] Materials (`GpuMesh` has none; an enum over vertex layouts at the mesh level, so one `MeshStore` keeps one interner).
+
+Next, in this order (path design in "Paths"):
+- [ ] Path mode toggle: a message that sets `Model::path_mode` (`PathMode::SDF` at init; render picks the path pipeline from it).
+- [ ] Offsets in `EntriesBookkeeping`: each entry stores its start offset, `(topic, ts, O)` (`O` is the first vertex for pcl and path, first vertex + first index for dmesh), compared by `(topic, ts)` only, since equal prefixes have equal offsets. `finalize` returns the first changed entry's offset (`None` = all cached), so the upload no longer reads `draws[cached_count]` and draws are a plain per-batch `Vec`. Path then goes back to one entry per item with several draws (today it pushes one entry per polyline to keep `draws[cached_count]` in step). Buffers and instances stay per batch, not generic.
+- [ ] Per-topic packed ranges in the dmesh and pcl batches. Entries are concatenated across topics and the cache keeps only the longest unchanged prefix, so only appends to the last topic are cheap: an append to an earlier topic re-uploads every topic after it.
 
 ## UI chrome
 

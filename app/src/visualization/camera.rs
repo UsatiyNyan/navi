@@ -23,7 +23,7 @@ pub struct Camera {
     pub target: glam::Vec3,
     pub up: glam::Vec3,
     pub viewport: glam::Vec2,
-    pub fovy: f32,
+    pub fovy: f32, // radians
     pub znear: f32,
     pub zfar: f32,
 }
