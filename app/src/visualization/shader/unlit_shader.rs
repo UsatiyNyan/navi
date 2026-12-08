@@ -8,7 +8,8 @@ use lib::render;
 pub struct UnlitShader {
     mesh_render_pipeline: wgpu::RenderPipeline,
     point_cloud_render_pipeline: wgpu::RenderPipeline,
-    path_render_pipeline: wgpu::RenderPipeline,
+    path_sdf_render_pipeline: wgpu::RenderPipeline,
+    path_miter_render_pipeline: wgpu::RenderPipeline,
 }
 
 impl UnlitShader {
@@ -112,18 +113,61 @@ impl UnlitShader {
                 multiview_mask: None,
                 cache: None,
             });
-        let path_render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Path Render Pipeline"),
+        let path_sdf_render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Path SDF Render Pipeline"),
             layout: Some(&render_pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs_path"),
+                entry_point: Some("vs_path_sdf"),
                 buffers: &[Some(instance::PathInstance::desc())],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_path"),
+                entry_point: Some("fs_path_sdf"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: handle.config().format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: texture::DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview_mask: None,
+            cache: None,
+        });
+        let path_miter_render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Path Miter Render Pipeline"),
+            layout: Some(&render_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_path_miter"),
+                buffers: &[Some(instance::PathInstance::desc())],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: handle.config().format,
                     blend: Some(wgpu::BlendState::REPLACE),
@@ -158,7 +202,8 @@ impl UnlitShader {
         Self {
             mesh_render_pipeline,
             point_cloud_render_pipeline,
-            path_render_pipeline,
+            path_sdf_render_pipeline,
+            path_miter_render_pipeline,
         }
     }
 
@@ -170,7 +215,11 @@ impl UnlitShader {
         &self.point_cloud_render_pipeline
     }
 
-    pub fn path_render_pipeline(&self) -> &wgpu::RenderPipeline {
-        &self.path_render_pipeline
+    pub fn path_sdf_render_pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.path_sdf_render_pipeline
+    }
+
+    pub fn path_miter_render_pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.path_miter_render_pipeline
     }
 }

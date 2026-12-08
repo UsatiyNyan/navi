@@ -1,27 +1,18 @@
 use super::transform;
 
-#[repr(u32)]
-#[derive(Copy, Clone, Debug)]
-pub enum PathMode {
-    SDF = 0,
-    MITER = 1,
-}
-
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CameraUniform {
     mvp: glam::Mat4,
     viewport: glam::Vec2,
-    path_mode: u32,
-    padding0: [f32; 1],
+    padding0: [f32; 2],
 }
 
 impl CameraUniform {
-    pub fn new(mvp: glam::Mat4, viewport: glam::Vec2, path_mode: PathMode) -> Self {
+    pub fn new(mvp: glam::Mat4, viewport: glam::Vec2) -> Self {
         Self {
             mvp,
             viewport,
-            path_mode: path_mode as u32,
             padding0: Default::default(),
         }
     }
@@ -35,8 +26,6 @@ pub struct Camera {
     pub fovy: f32,
     pub znear: f32,
     pub zfar: f32,
-
-    pub path_mode: PathMode,
 }
 
 impl Camera {
@@ -64,6 +53,6 @@ impl Camera {
     }
 
     pub fn uniform(&self) -> CameraUniform {
-        CameraUniform::new(self.mvp(), self.viewport, self.path_mode)
+        CameraUniform::new(self.mvp(), self.viewport)
     }
 }

@@ -42,7 +42,6 @@ impl Visualization {
             fovy: 45.0,
             znear: 0.1,
             zfar: 100.0,
-            path_mode: camera::PathMode::SDF,
         };
         let bindings = shader::UnlitBindings::new(handle);
         let shader = shader::UnlitShader::new(handle, &bindings);
@@ -336,7 +335,11 @@ impl Visualization {
                 }
             }
 
-            render_pass.set_pipeline(self.shader.path_render_pipeline());
+            let path_render_pipeline = match model.path_mode {
+                app::PathMode::SDF => self.shader.path_sdf_render_pipeline(),
+                app::PathMode::MITER => self.shader.path_miter_render_pipeline(),
+            };
+            render_pass.set_pipeline(path_render_pipeline);
             {
                 let batch::PathFinalize {
                     instance_buffer,

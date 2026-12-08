@@ -59,6 +59,14 @@ pub(crate) struct Model {
     pub follow_topic: Option<buffer::TopicId<data::Pose>>,
     pub camera_offset: transform::Transform,
     pub world_up: glam::Vec3,
+    pub path_mode: PathMode,
+}
+
+#[repr(u32)]
+#[derive(Copy, Clone, Debug)]
+pub enum PathMode {
+    SDF = 0,
+    MITER = 1,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -183,6 +191,7 @@ impl tea::Model<Message> for Model {
                     }
                 },
                 world_up: glam::Vec3::Y,
+                path_mode: PathMode::SDF,
             },
             vec![Box::new(
                 move |cs: &tea::Capabilities<Message, Self::Ext>| {
