@@ -171,12 +171,13 @@ impl tea::Model<Message> for Model {
                 root_frame: "/base_link".into(),
                 follow_topic: None,
                 camera_offset: {
-                    // behind and above the followed pose (or the root), looking at it
-                    let eye = glam::dvec3(1.0, 1.0, 2.0);
+                    // in front of the synthetic path join rows, looking straight at them
+                    let eye = glam::dvec3(-0.6, -1.7, 2.2);
+                    let target = glam::dvec3(-0.6, -1.7, 0.0);
                     transform::Transform {
                         rotation: glam::DQuat::from_rotation_arc(
                             glam::DVec3::NEG_Z,
-                            -eye.normalize(),
+                            (target - eye).normalize(),
                         ),
                         translation: eye,
                     }
@@ -413,7 +414,7 @@ pub(crate) fn ingest(
                     data::Path {
                         update_type: path.update_type(),
                         frame_id: resources.tf_store.intern(path.frame_id()),
-                        normal: path.normal().map(fvec3),
+                        normal: path.normal().map(fvec3).and_then(|v| v.try_normalize()),
                         width: path.width(),
                         vertices: path.vertices().iter().map(Into::into).collect(),
                         starts: path.starts().iter().collect(),

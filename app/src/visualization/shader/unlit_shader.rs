@@ -123,7 +123,7 @@ impl UnlitShader {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_main"),
+                entry_point: Some("fs_path"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: handle.config().format,
                     blend: Some(wgpu::BlendState::REPLACE),
