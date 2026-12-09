@@ -122,6 +122,53 @@ impl wa::ApplicationHandler<ConductorMessage> for Conductor {
                     );
                 }
             }
+            we::WindowEvent::Touch(touch) => {
+                self.tea
+                    .enqueue(app::Message::UserInput(app::UserInputMessage::Touch {
+                        id: touch.id,
+                        phase: touch.phase,
+                        position: glam::dvec2(touch.location.x, touch.location.y),
+                    }));
+            }
+            we::WindowEvent::CursorMoved { position, .. } => {
+                self.tea.enqueue(app::Message::UserInput(
+                    app::UserInputMessage::CursorMoved {
+                        position: glam::dvec2(position.x, position.y),
+                    },
+                ));
+            }
+            we::WindowEvent::MouseInput { state, button, .. } => {
+                self.tea
+                    .enqueue(app::Message::UserInput(app::UserInputMessage::MouseInput {
+                        button,
+                        is_pressed: state.is_pressed(),
+                    }));
+            }
+            we::WindowEvent::MouseWheel { delta, .. } => {
+                const UNITS_PER_LINE: f64 = 0.1;
+                const UNITS_PER_PIXEL: f64 = 0.1 / 40.0;
+                let delta = match delta {
+                    we::MouseScrollDelta::LineDelta(x, y) => {
+                        glam::dvec2(x as f64, y as f64) * UNITS_PER_LINE
+                    }
+                    we::MouseScrollDelta::PixelDelta(delta) => {
+                        glam::dvec2(delta.x, delta.y) * UNITS_PER_PIXEL
+                    }
+                };
+                self.tea
+                    .enqueue(app::Message::UserInput(app::UserInputMessage::MouseWheel {
+                        delta,
+                    }));
+            }
+            we::WindowEvent::KeyboardInput { event, .. } => {
+                if let winit::keyboard::PhysicalKey::Code(key) = event.physical_key {
+                    self.tea
+                        .enqueue(app::Message::UserInput(app::UserInputMessage::Keyboard {
+                            key,
+                            is_pressed: event.state.is_pressed(),
+                        }));
+                }
+            }
             _ => {}
         }
     }

@@ -1,4 +1,9 @@
-use super::transform;
+use super::{data, transform};
+use lib::buffer;
+
+pub const UP: glam::DVec3 = glam::DVec3::Y;
+pub const FORWARD: glam::DVec3 = glam::DVec3::NEG_Z;
+pub const RIGHT: glam::DVec3 = glam::DVec3::X;
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -28,6 +33,33 @@ pub struct Camera {
     pub zfar: f32,
 }
 
+#[derive(Debug, Clone)]
+pub enum CameraModel {
+    Orbit {
+        rotation: glam::DQuat,
+        offset: f64,
+        topic: Option<buffer::TopicId<data::Pose>>,
+    },
+    Fly {
+        translation: glam::DVec3,
+        yaw: f64,
+        pitch: f64,
+    },
+}
+
+impl CameraModel {
+    pub fn fly_rotation(yaw: f64, pitch: f64) -> glam::DQuat {
+        glam::DQuat::from_rotation_y(yaw) * glam::DQuat::from_rotation_x(pitch)
+    }
+
+    pub fn rotation(&self) -> glam::DQuat {
+        match self {
+            Self::Orbit { rotation, .. } => rotation.clone(),
+            Self::Fly { yaw, pitch, .. } => Self::fly_rotation(*yaw, *pitch),
+        }
+    }
+}
+
 impl Camera {
     pub fn mvp(&self) -> glam::Mat4 {
         #[cfg(not(target_arch = "wasm32"))]
@@ -42,10 +74,20 @@ impl Camera {
         proj * view
     }
 
+    pub fn set_orbit(
+        &mut self,
+        follow_tf: &transform::Transform,
+        rotation: &glam::DQuat,
+        offset: f64,
+    ) {
+        self.target = follow_tf.translation.as_vec3();
+        self.eye = self.target - (rotation * FORWARD * offset).as_vec3();
+    }
+
     // right-handed view: the camera looks towards -Z
-    pub fn set_transform(&mut self, tf: transform::Transform) {
-        self.eye = tf.translation.as_vec3();
-        self.target = tf.apply_to_dvec3(glam::DVec3::NEG_Z).as_vec3();
+    pub fn set_fly(&mut self, fly_tr: &glam::DVec3, fly_rot: &glam::DQuat) {
+        self.eye = fly_tr.as_vec3();
+        self.target = ((fly_rot * FORWARD) + fly_tr).as_vec3();
     }
 
     pub fn aspect(&self) -> f32 {

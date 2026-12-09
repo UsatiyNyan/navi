@@ -1,5 +1,5 @@
 mod batch;
-mod camera;
+pub(crate) mod camera;
 pub(crate) mod data;
 mod instance;
 pub(crate) mod mesh;
@@ -113,15 +113,17 @@ impl Visualization {
 
         let mut tf_batch = buffer::TransformBatch::new(&resources.tf_store, root_frame_id);
 
-        let follow = model
-            .follow_topic
-            // TODO: extrapolate and interpolate pose
-            .and_then(|follow_topic| resources.pose_topics.get(follow_topic).query_last(ts))
-            .and_then(|(_item_ts, pose)| {
-                self.helper
-                    .request_tf(&resources.tf_store, &mut tf_batch, pose.frame_id, ts)
-                    .map(|tf_id| (tf_id, pose.tf))
-            });
+        let orbit = match &model.camera {
+            camera::CameraModel::Orbit { topic, .. } => topic.clone(),
+            camera::CameraModel::Fly { .. } => None,
+        }
+        // TODO: extrapolate and interpolate pose
+        .and_then(|orbit_topic| resources.pose_topics.get(orbit_topic).query_last(ts))
+        .and_then(|(_, pose)| {
+            self.helper
+                .request_tf(&resources.tf_store, &mut tf_batch, pose.frame_id, ts)
+                .map(|tf_id| (tf_id, pose.tf))
+        });
 
         for (topic_id, tl) in resources.pose_topics.iter() {
             let topic_metadata = model.topics_metadata.pose.get(&topic_id);
@@ -215,7 +217,7 @@ impl Visualization {
                         topic_id,
                         *item_ts,
                         tf_id,
-                        item.normal.unwrap_or(model.world_up),
+                        item.normal.unwrap_or(camera::UP.as_vec3()),
                         item.width,
                         &item.vertices,
                         &item.starts,
@@ -225,16 +227,36 @@ impl Visualization {
         }
 
         let tf_frames = tf_batch.response();
-        let follow_tf = follow
-            .map(|(tf_id, pose_tf)| buffer::Transform::compose(tf_frames[tf_id as usize], pose_tf))
-            .unwrap_or(buffer::Transform::identity());
-        self.camera
-            .set_transform(buffer::Transform::compose(follow_tf, model.camera_offset));
-        self.bindings.set_camera(
-            render_handle.device(),
-            render_handle.queue(),
-            self.camera.uniform(),
-        );
+
+        {
+            match &model.camera {
+                camera::CameraModel::Orbit {
+                    rotation, offset, ..
+                } => {
+                    let orbit_tf = orbit
+                        .map(|(tf_id, pose_tf)| {
+                            buffer::Transform::compose(tf_frames[tf_id as usize], pose_tf)
+                        })
+                        .unwrap_or(buffer::Transform::identity());
+                    self.camera.set_orbit(&orbit_tf, rotation, *offset);
+                }
+                camera::CameraModel::Fly {
+                    translation,
+                    yaw,
+                    pitch,
+                } => {
+                    self.camera.set_fly(
+                        translation,
+                        &camera::CameraModel::fly_rotation(*yaw, *pitch),
+                    );
+                }
+            }
+            self.bindings.set_camera(
+                render_handle.device(),
+                render_handle.queue(),
+                self.camera.uniform(),
+            );
+        }
 
         let gpu_tf_frames: Box<_> = tf_frames.iter().map(|x| x.into()).collect();
         self.bindings.set_transform_frames_buffer(

@@ -1,9 +1,10 @@
 use super::{
     platform, synthetic,
-    visualization::{data, mesh, transform},
+    visualization::{camera, data, mesh, transform},
 };
 use lib::{buffer, tea};
 use std::collections::HashMap;
+use winit::{event as we, keyboard as wk};
 
 #[derive(Debug)]
 pub(crate) struct BufferPayload {
@@ -47,19 +48,51 @@ pub(crate) enum Message {
     Tick { dt: buffer::Duration },
     Scrub { cursor: buffer::Timestamp },
     SetPlayback(Playback),
+
+    UserInput(UserInputMessage),
+
     Ingested(Ingested),
 }
 
+#[derive(Debug, Clone)]
+pub(crate) enum UserInputMessage {
+    Touch {
+        id: u64,
+        phase: we::TouchPhase,
+        position: glam::DVec2,
+    },
+    CursorMoved {
+        position: glam::DVec2,
+    },
+    MouseInput {
+        button: we::MouseButton,
+        is_pressed: bool,
+    },
+    MouseWheel {
+        delta: glam::prelude::DVec2,
+    },
+    Keyboard {
+        key: wk::KeyCode,
+        is_pressed: bool,
+    },
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct Model {
     pub playback: Playback,
     pub scrubber: Option<buffer::Timestamp>,
     pub scrubber_range: ScrubberRange,
     pub topics_metadata: TopicsMetadata,
     pub root_frame: String,
-    pub follow_topic: Option<buffer::TopicId<data::Pose>>,
-    pub camera_offset: transform::Transform,
-    pub world_up: glam::Vec3,
+    pub user_input: UserInputModel,
+    pub camera: camera::CameraModel,
     pub path_mode: PathMode,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct UserInputModel {
+    button: Option<we::MouseButton>,
+    cursor_position: Option<glam::DVec2>,
 }
 
 #[repr(u32)]
@@ -177,21 +210,13 @@ impl tea::Model<Message> for Model {
                 scrubber_range: Default::default(),
                 topics_metadata: Default::default(),
                 root_frame: "/base_link".into(),
-                follow_topic: None,
-                camera_offset: {
-                    // in front of the synthetic path join rows, looking straight at them
-                    let eye = glam::dvec3(-0.6, -1.7, 2.2);
-                    let target = glam::dvec3(-0.6, -1.7, 0.0);
-                    transform::Transform {
-                        rotation: glam::DQuat::from_rotation_arc(
-                            glam::DVec3::NEG_Z,
-                            (target - eye).normalize(),
-                        ),
-                        translation: eye,
-                    }
+                user_input: Default::default(),
+                camera: camera::CameraModel::Fly {
+                    translation: Default::default(),
+                    yaw: 0.0,
+                    pitch: 0.0,
                 },
-                world_up: glam::Vec3::Y,
-                path_mode: PathMode::SDF,
+                path_mode: PathMode::MITER,
             },
             vec![Box::new(
                 move |cs: &tea::Capabilities<Message, Self::Ext>| {
@@ -225,6 +250,89 @@ impl tea::Model<Message> for Model {
                     self.scrubber = self.scrubber_range.end;
                 }
             }
+            Message::UserInput(input) => match input {
+                UserInputMessage::Touch {
+                    id,
+                    phase,
+                    position,
+                } => {
+                    let _ = (id, phase, position);
+                    // TODO
+                }
+                UserInputMessage::CursorMoved { position } => {
+                    if let Some(prev_position) = self.user_input.cursor_position.replace(position)
+                        && self.user_input.button.is_some()
+                    {
+                        const SENSITIVITY: f64 = 0.1f64.to_radians();
+
+                        let delta = position - prev_position;
+                        match &mut self.camera {
+                            camera::CameraModel::Orbit { rotation, .. } => {
+                                let yaw = -delta.x * SENSITIVITY;
+                                let pitch = -delta.y * SENSITIVITY;
+
+                                let forward = *rotation * camera::FORWARD;
+                                let right = forward.cross(camera::UP).normalize();
+
+                                let rotation_x = glam::DQuat::from_axis_angle(right, pitch);
+                                let rotation_y = glam::DQuat::from_axis_angle(camera::UP, yaw);
+                                *rotation = rotation_x * rotation_y * *rotation;
+                            }
+                            camera::CameraModel::Fly { yaw, pitch, .. } => {
+                                const PITCH_LIMIT: f64 = std::f64::consts::FRAC_PI_2 - 0.01;
+                                *yaw -= delta.x * SENSITIVITY;
+                                *pitch = (*pitch - delta.y * SENSITIVITY)
+                                    .clamp(-PITCH_LIMIT, PITCH_LIMIT);
+                            }
+                        };
+                    }
+                }
+                UserInputMessage::MouseInput { button, is_pressed } => {
+                    if is_pressed && self.user_input.button.is_none() {
+                        self.user_input.button = Some(button);
+                    }
+                    if !is_pressed && self.user_input.button == Some(button) {
+                        let _ = self.user_input.button.take();
+                    }
+                }
+                UserInputMessage::MouseWheel { delta } => match &mut self.camera {
+                    camera::CameraModel::Orbit { offset, .. } => {
+                        const MIN_OFFSET: f64 = 0.1;
+                        *offset = (*offset + delta.y).max(MIN_OFFSET);
+                        // TODO: rotate left/right on delta.x
+                    }
+                    camera::CameraModel::Fly {
+                        translation,
+                        yaw,
+                        pitch,
+                    } => {
+                        let rotation = camera::CameraModel::fly_rotation(*yaw, *pitch);
+                        *translation += (rotation * camera::FORWARD) * delta.y;
+                        // TODO: pan left/right on delta.x
+                    }
+                },
+                UserInputMessage::Keyboard { key, is_pressed } => {
+                    if let camera::CameraModel::Fly {
+                        translation,
+                        yaw,
+                        pitch,
+                    } = &mut self.camera
+                        && is_pressed
+                    {
+                        const SENSITIVITY: f64 = 0.05;
+                        let rotation = camera::CameraModel::fly_rotation(*yaw, *pitch);
+                        *translation += match key {
+                            wk::KeyCode::KeyQ => -camera::UP,
+                            wk::KeyCode::KeyE => camera::UP,
+                            wk::KeyCode::KeyA => rotation * -camera::RIGHT,
+                            wk::KeyCode::KeyD => rotation * camera::RIGHT,
+                            wk::KeyCode::KeyS => rotation * -camera::FORWARD,
+                            wk::KeyCode::KeyW => rotation * camera::FORWARD,
+                            _ => glam::DVec3::ZERO,
+                        } * SENSITIVITY
+                    }
+                }
+            },
         }
         Default::default()
     }
