@@ -211,10 +211,13 @@ impl tea::Model<Message> for Model {
                 topics_metadata: Default::default(),
                 root_frame: "/base_link".into(),
                 user_input: Default::default(),
-                camera: camera::CameraModel::Fly {
-                    translation: Default::default(),
+                camera: camera::CameraModel {
                     yaw: 0.0,
                     pitch: 0.0,
+                    fovy: 90.0f64.to_radians(),
+                    mode: camera::CameraMode::Fly {
+                        translation: Default::default(),
+                    },
                 },
                 path_mode: PathMode::MITER,
             },
@@ -266,25 +269,10 @@ impl tea::Model<Message> for Model {
                         const SENSITIVITY: f64 = 0.1f64.to_radians();
 
                         let delta = position - prev_position;
-                        match &mut self.camera {
-                            camera::CameraModel::Orbit { rotation, .. } => {
-                                let yaw = -delta.x * SENSITIVITY;
-                                let pitch = -delta.y * SENSITIVITY;
-
-                                let forward = *rotation * camera::FORWARD;
-                                let right = forward.cross(camera::UP).normalize();
-
-                                let rotation_x = glam::DQuat::from_axis_angle(right, pitch);
-                                let rotation_y = glam::DQuat::from_axis_angle(camera::UP, yaw);
-                                *rotation = rotation_x * rotation_y * *rotation;
-                            }
-                            camera::CameraModel::Fly { yaw, pitch, .. } => {
-                                const PITCH_LIMIT: f64 = std::f64::consts::FRAC_PI_2 - 0.01;
-                                *yaw -= delta.x * SENSITIVITY;
-                                *pitch = (*pitch - delta.y * SENSITIVITY)
-                                    .clamp(-PITCH_LIMIT, PITCH_LIMIT);
-                            }
-                        };
+                        const PITCH_LIMIT: f64 = std::f64::consts::FRAC_PI_2 - 0.01;
+                        self.camera.yaw -= delta.x * SENSITIVITY;
+                        self.camera.pitch = (self.camera.pitch - delta.y * SENSITIVITY)
+                            .clamp(-PITCH_LIMIT, PITCH_LIMIT);
                     }
                 }
                 UserInputMessage::MouseInput { button, is_pressed } => {
@@ -295,32 +283,26 @@ impl tea::Model<Message> for Model {
                         let _ = self.user_input.button.take();
                     }
                 }
-                UserInputMessage::MouseWheel { delta } => match &mut self.camera {
-                    camera::CameraModel::Orbit { offset, .. } => {
-                        const MIN_OFFSET: f64 = 0.1;
-                        *offset = (*offset + delta.y).max(MIN_OFFSET);
-                        // TODO: rotate left/right on delta.x
+                UserInputMessage::MouseWheel { delta } => {
+                    let rotation = self.camera.rotation();
+                    match &mut self.camera.mode {
+                        camera::CameraMode::Orbit { offset, .. } => {
+                            const MIN_OFFSET: f64 = 0.1;
+                            *offset = (*offset + delta.y).max(MIN_OFFSET);
+                            // TODO: rotate left/right on delta.x
+                        }
+                        camera::CameraMode::Fly { translation, .. } => {
+                            *translation += (rotation * camera::FORWARD) * delta.y;
+                            // TODO: rotate left/right on delta.x
+                        }
                     }
-                    camera::CameraModel::Fly {
-                        translation,
-                        yaw,
-                        pitch,
-                    } => {
-                        let rotation = camera::CameraModel::fly_rotation(*yaw, *pitch);
-                        *translation += (rotation * camera::FORWARD) * delta.y;
-                        // TODO: pan left/right on delta.x
-                    }
-                },
+                }
                 UserInputMessage::Keyboard { key, is_pressed } => {
-                    if let camera::CameraModel::Fly {
-                        translation,
-                        yaw,
-                        pitch,
-                    } = &mut self.camera
+                    let rotation = self.camera.rotation();
+                    if let camera::CameraMode::Fly { translation, .. } = &mut self.camera.mode
                         && is_pressed
                     {
                         const SENSITIVITY: f64 = 0.05;
-                        let rotation = camera::CameraModel::fly_rotation(*yaw, *pitch);
                         *translation += match key {
                             wk::KeyCode::KeyQ => -camera::UP,
                             wk::KeyCode::KeyE => camera::UP,

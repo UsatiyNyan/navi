@@ -37,7 +37,6 @@ impl Visualization {
         let camera = camera::Camera {
             eye: glam::Vec3::ZERO,
             target: glam::Vec3::Z,
-            up: glam::Vec3::Y,
             viewport: viewport_from_config(config),
             fovy: 90.0f32.to_radians(),
             znear: 0.1,
@@ -113,9 +112,9 @@ impl Visualization {
 
         let mut tf_batch = buffer::TransformBatch::new(&resources.tf_store, root_frame_id);
 
-        let orbit = match &model.camera {
-            camera::CameraModel::Orbit { topic, .. } => topic.clone(),
-            camera::CameraModel::Fly { .. } => None,
+        let orbit = match &model.camera.mode {
+            camera::CameraMode::Orbit { topic, .. } => *topic,
+            camera::CameraMode::Fly { .. } => None,
         }
         // TODO: extrapolate and interpolate pose
         .and_then(|orbit_topic| resources.pose_topics.get(orbit_topic).query_last(ts))
@@ -229,26 +228,18 @@ impl Visualization {
         let tf_frames = tf_batch.response();
 
         {
-            match &model.camera {
-                camera::CameraModel::Orbit {
-                    rotation, offset, ..
-                } => {
+            match &model.camera.mode {
+                camera::CameraMode::Orbit { offset, .. } => {
                     let orbit_tf = orbit
                         .map(|(tf_id, pose_tf)| {
                             buffer::Transform::compose(tf_frames[tf_id as usize], pose_tf)
                         })
                         .unwrap_or(buffer::Transform::identity());
-                    self.camera.set_orbit(&orbit_tf, rotation, *offset);
+                    self.camera
+                        .set_orbit(&orbit_tf, &model.camera.rotation(), *offset);
                 }
-                camera::CameraModel::Fly {
-                    translation,
-                    yaw,
-                    pitch,
-                } => {
-                    self.camera.set_fly(
-                        translation,
-                        &camera::CameraModel::fly_rotation(*yaw, *pitch),
-                    );
+                camera::CameraMode::Fly { translation, .. } => {
+                    self.camera.set_fly(translation, &model.camera.rotation());
                 }
             }
             self.bindings.set_camera(

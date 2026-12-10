@@ -228,17 +228,16 @@ through `update`.
 
 ### Camera and world up ([camera.rs](../app/src/visualization/camera.rs))
 
-- **The camera's pose uses glam's right-handed view convention: `−Z` forward, `Y` up in
-  the camera frame.** The pose is the inverse of the view matrix, so a rotation in
-  `camera_offset` means the same as in view space, with no conversion.
-- **World up is a viewer setting (`Model::world_up`), not a data conversion.** Transforms
+- **Camera frame**: glam's right-handed view convention, `−Z` forward, `X` right, `Y` up.
+- **Camera state is on the Model** (`CameraModel`: yaw/pitch shared by both modes, plus a
+  `CameraMode` enum, fly or orbit around a followed pose); the renderer's `Camera` is
+  rebuilt from it every frame.
+- **World up is a viewer convention (`camera::UP = Y`), not a data conversion.** Transforms
   are relative, so a publisher's tree (ROS `Z`-up or `Y`-up) is stored and rendered as
-  sent. Only what assumes an up depends on it: the camera's `up`, a path's default normal
-  (stored as `None` at ingest, resolved at render, so ingest doesn't need the Model) and
-  the default camera offset. One up per session; the publisher will declare it in
-  `LogMetadata`.
-- **The camera follows** `root←pose ∘ camera_offset`, or `camera_offset` alone from the
-  root when nothing is followed.
+  sent. Only what assumes an up depends on it: the view's up, the yaw axis and a path's
+  default normal (stored as `None` at ingest, resolved at render, so ingest doesn't need
+  the Model). One up per session; making it a setting the publisher declares in
+  `LogMetadata` is in TODO.md.
 
 ### Batches ([batch.rs](../app/src/visualization/batch.rs))
 
@@ -314,14 +313,9 @@ policies, payload and transform math types, shaders, batches.
    exists in fly state. Raycast the look direction, world origin, nearest data point, last
    target, a followed pose? A UX call disguised as a math problem, and it decides whether
    picking is needed at all.
-4. **`CameraMode` as enum or flag?** An enum whose variants carry mode-specific data makes
-   orbit-without-a-pivot unrepresentable. Decide by listing each mode's fields first.
-5. **Where does the camera live?** Today on `Visualization` (only `aspect` changes, on
-   resize). Pointer-driven control makes it control state, which argues for the Model,
-   with `aspect` staying in the renderer.
-6. **Debounce/coalescing — parked.** When revisited: push or pull? Does the frame boundary
+4. **Debounce/coalescing — parked.** When revisited: push or pull? Does the frame boundary
    signal the coalescer to flush, or does the drain loop pull from it?
-7. **Effect teardown.** Lustre-style effects instead of Elm's `subscriptions` mean
+5. **Effect teardown.** Lustre-style effects instead of Elm's `subscriptions` mean
    declarative teardown is *not* free; it's owned by hand. Matters once a long-lived
    source (ws, timer) has to stop.
 
@@ -339,7 +333,7 @@ real subsystems off it.**
 | 2 | Spine wired to the window: messages gate redraws | done |
 | 3 | Effects + a fake source | effects done; the synthetic source runs once at init (no timer yet) |
 | 4 | First geometry with a real VP matrix | done |
-| 5 | Camera as control state: orbit, then fly, then fly→orbit + picking | not started |
+| 5 | Camera as control state: orbit, then fly, then fly→orbit + picking | state on the Model, both modes, drag/wheel/keyboard done; mode switching, fly→orbit and picking open |
 | 6 | Time-indexed buffer layer, ingest, rendering at the cursor | stores, ingest, transforms, static + dynamic meshes, point clouds, paths (SDF and miter joins), cursor, follow pose, pose gizmos done; eviction open |
 | 7 | UI chrome: `Element` tree over the viewport | not started |
 

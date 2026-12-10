@@ -5,11 +5,27 @@ Open action items, then designs for planned work. How things work today is in
 
 ## Camera
 
-Camera as control state; one mode first (orbit), then the two-mode machine, the fly↔orbit
-snap and picking, in that order (open questions 2–5 in [ARCHITECTURE.md](ARCHITECTURE.md)).
+Camera state is on the Model with both modes (see "Camera and world up" in
+[ARCHITECTURE.md](ARCHITECTURE.md)); left: switching modes, the fly→orbit pivot and picking
+(open questions 2–3 there).
 
-- [ ] Pointer drag → orbit around `target`.
-- [ ] Keyboard movement.
+- [ ] Mode switch: nothing constructs `CameraMode::Orbit` yet (init is `Fly`), so orbit
+      drag, zoom and follow have never run. Orbit→fly is determined; fly→orbit needs the
+      pivot decision.
+- [ ] Orbit zoom direction: `offset + delta.y` zooms out on scroll-up while fly moves
+      forward; make them agree.
+- [ ] mouse scroll controls fov not x
+- [ ] `CameraModel::fovy` is not read: the projection uses the `90°` hardcoded in
+      `Visualization::new`.
+- [ ] Keyboard movement rework: track held keys in `UserInputModel` and move by
+      `velocity · dt` on `Tick` (needs the clock below). Today each key event moves one
+      `0.05` step, so speed follows the OS key-repeat rate.
+- [ ] camera rework
+  - [ ] Render `Camera` keeps only viewport, `fovy`, `znear`, `zfar`; the view is the
+        inverse of `(eye, rotation)` instead of `look_at(eye, target, UP)` (open question 2).
+        Each mode then only computes `eye`.
+- [ ] Horizontal scroll (`delta.x`) is unused in both modes.
+- [ ] Touch: `UserInputMessage::Touch` is forwarded but ignored.
 
 ## Sources & ingest
 
@@ -46,15 +62,17 @@ snap and picking, in that order (open questions 2–5 in [ARCHITECTURE.md](ARCHI
       instead of `or_insert`, which hides a reset that didn't clear the table.
 - [ ] `root_frame` (hardcoded `/base_link`) becomes a setting, plus
       `frame_time: FrameTime { Sample, Cursor }`.
-- [ ] World up: `Model::world_up` is read only by the path normal so far.
-  - [ ] camera `up` from `world_up` (hardcoded `Vec3::Y` in `Visualization::new`)
-  - [ ] default `camera_offset` from `world_up` ("behind and above" assumes `Y` up)
+- [ ] World up as a setting: today it is the constant `camera::UP = Y`, read by the path
+      default normal, the view's up and the yaw axis.
+  - [ ] Model state instead of the constant; `CameraModel::rotation` (`Ry(yaw)·Rx(pitch)`)
+        then needs a basis that maps `Y` to the configured up.
   - [ ] publisher declares it: append an up field to `LogMetadata` in `navi.fbs`, and
         `Ingested` carries it to the Model
 
 ## Render
 
 - [ ] Materials (`GpuMesh` has none; an enum over vertex layouts at the mesh level, so one `MeshStore` keeps one interner).
+- [ ] Pointcloud use world size and sdf for render
 
 Next, in this order (path design in "Paths"):
 - [ ] Path mode toggle: a message that sets `Model::path_mode` (`PathMode::SDF` at init; render picks the path pipeline from it).
@@ -194,9 +212,7 @@ Pays off only for sparse logs, slow playback and `Paused`.
       in `Live` the cursor sits exactly on the newest stamp.
 - [x] Missing TF: warned once per frame name (`RenderHelper` on `Visualization`), and
       again if a frame that resolved goes missing later.
-- [x] Follow pose: `Model::follow_topic: Option<TopicId<Pose>>`. The camera is
-      `root←pose ∘ camera_offset` (the offset lives in the pose frame), or `camera_offset`
-      from the root when nothing is followed; `set_mvp` runs every frame.
+- [x] Follow pose: orbit mode targets a pose topic's position, or the root origin.
 - [x] Draw poses: `Visualization::new` registers the built-in axes mesh
       (`synthetic::gizmo_mesh`) in `MeshStore`; each enabled pose topic draws its
       `query_last(ts)` sample as one `batch::StaticMesh` instance of it. No new pipeline.
@@ -216,7 +232,7 @@ Pays off only for sparse logs, slow playback and `Paused`.
 - [x] Items are queried oldest first from the last `Snapshot` (`range_from_snapshot`),
       so `Incremental` appends extend the dmesh and pcl cached prefix instead of
       replacing it.
-- [x] Path normal: `Path.normal: None` resolves to `Model::world_up` when pushed to
+- [x] Path normal: `Path.normal: None` resolves to `camera::UP` when pushed to
       `batch::Path`.
 - [x] `PathInstance { frame, width, first_vertex, last_vertex, normal }`: the polyline's global, inclusive vertex bounds, copied from `PathDraw` in `push` (caps and neighbour checks).
 - [x] Paths drawn (design in "Paths"), the last streamed geometry type.
@@ -226,3 +242,5 @@ Pays off only for sparse logs, slow playback and `Paused`.
 - [x] `UnlitVertex { position: [f32; 3], color: u32 }`, 16 bytes: color is packed rgba8 (`u32::from_le_bytes([r, g, b, a])`), unpacked with `unpack4x8unorm` in every vertex shader (the mesh attribute is `Uint32`).
 - [x] `just checks` validates `unlit.wgsl` with naga first (`unlit_wgsl_validates`, naga as a dev-dependency at wgpu's version). Stage I/O and bind group layouts are still checked only by wgpu at pipeline creation.
 - [x] Join test paths: `/test/path/best` (collinear, gentle arc, 43° bend, right angles) and `/test/path/worst` (hairpins and an exact reversal, segments shorter than the width, duplicate points, a segment parallel to the normal, a helix, a color gradient across a bend, a single point and a single segment), sent once from `synthetic::update`.
+- [x] Camera as control state: `Model::camera` (`CameraModel`), fly and orbit modes.
+- [x] User input: winit events → `Message::UserInput`; drag rotates, wheel zooms, keys move the fly camera.

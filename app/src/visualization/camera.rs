@@ -24,39 +24,36 @@ impl CameraUniform {
 }
 
 pub struct Camera {
-    pub eye: glam::Vec3,
-    pub target: glam::Vec3,
-    pub up: glam::Vec3,
+    pub eye: glam::Vec3,    // can be pulled out: state is in CameraModel
+    pub target: glam::Vec3, // can be pulled out: state is in CameraModel
+    pub fovy: f32,          // can be pulled out: state is in CameraModel
     pub viewport: glam::Vec2,
-    pub fovy: f32, // radians
     pub znear: f32,
     pub zfar: f32,
 }
 
 #[derive(Debug, Clone)]
-pub enum CameraModel {
+pub struct CameraModel {
+    pub yaw: f64,
+    pub pitch: f64,
+    pub fovy: f64, // radians
+    pub mode: CameraMode,
+}
+
+#[derive(Debug, Clone)]
+pub enum CameraMode {
     Orbit {
-        rotation: glam::DQuat,
         offset: f64,
         topic: Option<buffer::TopicId<data::Pose>>,
     },
     Fly {
         translation: glam::DVec3,
-        yaw: f64,
-        pitch: f64,
     },
 }
 
 impl CameraModel {
-    pub fn fly_rotation(yaw: f64, pitch: f64) -> glam::DQuat {
-        glam::DQuat::from_rotation_y(yaw) * glam::DQuat::from_rotation_x(pitch)
-    }
-
     pub fn rotation(&self) -> glam::DQuat {
-        match self {
-            Self::Orbit { rotation, .. } => rotation.clone(),
-            Self::Fly { yaw, pitch, .. } => Self::fly_rotation(*yaw, *pitch),
-        }
+        glam::DQuat::from_rotation_y(self.yaw) * glam::DQuat::from_rotation_x(self.pitch)
     }
 }
 
@@ -69,7 +66,7 @@ impl Camera {
         #[cfg(target_arch = "wasm32")]
         use glam::camera::rh::proj::directx::perspective;
 
-        let view = glam::camera::rh::view::look_at_mat4(self.eye, self.target, self.up);
+        let view = glam::camera::rh::view::look_at_mat4(self.eye, self.target, UP.as_vec3());
         let proj = perspective(self.fovy, self.aspect(), self.znear, self.zfar);
         proj * view
     }
