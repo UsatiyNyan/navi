@@ -12,9 +12,9 @@ Camera state is on the Model with both modes (see "Camera and world up" in
 - [ ] Mode switch: nothing constructs `CameraMode::Orbit` yet (init is `Fly`), so orbit
       drag, zoom and follow have never run. Orbit→fly is determined; fly→orbit needs the
       pivot decision.
-- [ ] Orbit zoom direction: `offset + delta.y` zooms out on scroll-up while fly moves
+- [x] Orbit zoom direction: `offset + delta.y` zooms out on scroll-up while fly moves
       forward; make them agree.
-- [ ] mouse scroll controls fov not x
+- [x] mouse scroll controls fov not x
 - [x] `CameraModel::fovy` is not read: the projection uses the `90°` hardcoded in
       `Visualization::new`.
 - [ ] Keyboard movement rework: track held keys in `UserInputModel` and move by
@@ -24,7 +24,7 @@ Camera state is on the Model with both modes (see "Camera and world up" in
   - [x] Render `Camera` keeps only viewport, `fovy`, `znear`, `zfar`; the view is the
         inverse of `(eye, rotation)` instead of `look_at(eye, target, UP)` (open question 2).
         Each mode then only computes `eye`.
-- [ ] Horizontal scroll (`delta.x`) is unused in both modes.
+- [x] Horizontal scroll (`delta.x`) is unused in both modes.
 - [ ] Touch: `UserInputMessage::Touch` is forwarded but ignored.
 
 ## Sources & ingest

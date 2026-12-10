@@ -94,6 +94,7 @@ pub(crate) struct Model {
 pub struct UserInputModel {
     button: Option<we::MouseButton>,
     cursor_position: Option<glam::DVec2>,
+    movement: camera::MovementInput,
 }
 
 #[repr(u32)]
@@ -291,21 +292,21 @@ impl tea::Model<Message> for Model {
                     self.camera.update_fovy(delta.y);
                 }
                 UserInputMessage::Keyboard { key, is_pressed } => {
-                    let rotation = self.camera.rotation();
-                    if let camera::CameraMode::Fly { eye, .. } = &mut self.camera.mode
-                        && is_pressed
-                    {
-                        const SENSITIVITY: f64 = 0.05;
-                        *eye += match key {
-                            wk::KeyCode::KeyQ => -camera::UP,
-                            wk::KeyCode::KeyE => camera::UP,
-                            wk::KeyCode::KeyA => rotation * -camera::RIGHT,
-                            wk::KeyCode::KeyD => rotation * camera::RIGHT,
-                            wk::KeyCode::KeyS => rotation * -camera::FORWARD,
-                            wk::KeyCode::KeyW => rotation * camera::FORWARD,
-                            _ => glam::DVec3::ZERO,
-                        } * SENSITIVITY
-                    }
+                    let movement = match key {
+                        wk::KeyCode::KeyQ => camera::MovementInput::DOWN,
+                        wk::KeyCode::KeyE => camera::MovementInput::UP,
+                        wk::KeyCode::KeyA => camera::MovementInput::LEFT,
+                        wk::KeyCode::KeyD => camera::MovementInput::RIGHT,
+                        wk::KeyCode::KeyS => camera::MovementInput::BACK,
+                        wk::KeyCode::KeyW => camera::MovementInput::FORWARD,
+                        _ => camera::MovementInput::ZERO,
+                    };
+                    self.user_input.movement = if is_pressed {
+                        self.user_input.movement.union(movement)
+                    } else {
+                        self.user_input.movement.difference(movement)
+                    };
+                    self.camera.update_movement(self.user_input.movement);
                 }
             },
         }

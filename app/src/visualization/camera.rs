@@ -49,9 +49,26 @@ pub enum CameraMode {
     },
 }
 
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct MovementInput: u8 {
+        const ZERO = 0;
+        const DOWN = 1;
+        const UP = 1 << 1;
+        const LEFT = 1 << 2;
+        const RIGHT = 1 << 3;
+        const BACK = 1 << 4;
+        const FORWARD = 1 << 5;
+    }
+}
+
 impl CameraModel {
     pub fn rotation(&self) -> glam::DQuat {
-        glam::DQuat::from_rotation_y(self.yaw) * glam::DQuat::from_rotation_x(self.pitch)
+        Self::rotation_from_yaw_pitch(self.yaw, self.pitch)
+    }
+
+    fn rotation_from_yaw_pitch(yaw: f64, pitch: f64) -> glam::DQuat {
+        glam::DQuat::from_rotation_y(yaw) * glam::DQuat::from_rotation_x(pitch)
     }
 
     pub fn follow_topic(&self) -> Option<buffer::TopicId<data::Pose>> {
@@ -89,6 +106,39 @@ impl CameraModel {
         const PITCH_LIMIT: f64 = std::f64::consts::FRAC_PI_2;
         self.yaw -= delta.x * SENSITIVITY;
         self.pitch = (self.pitch - delta.y * SENSITIVITY).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+    }
+
+    // TODO: store movement, apply on tick via velocity
+    pub fn update_movement(&mut self, movement: MovementInput) {
+        let eye = match &mut self.mode {
+            CameraMode::Orbit { .. } => return,
+            CameraMode::Fly { eye } => eye,
+        };
+
+        let rotation = Self::rotation_from_yaw_pitch(self.yaw, self.pitch);
+
+        let mut delta = glam::DVec3::ZERO;
+        if movement.intersects(MovementInput::DOWN) {
+            delta -= UP;
+        }
+        if movement.intersects(MovementInput::UP) {
+            delta += UP;
+        }
+        if movement.intersects(MovementInput::LEFT) {
+            delta -= rotation * RIGHT;
+        }
+        if movement.intersects(MovementInput::RIGHT) {
+            delta += rotation * RIGHT;
+        }
+        if movement.intersects(MovementInput::BACK) {
+            delta -= rotation * FORWARD;
+        }
+        if movement.intersects(MovementInput::FORWARD) {
+            delta += rotation * FORWARD;
+        }
+
+        const SENSITIVITY: f64 = 0.05;
+        *eye += delta * SENSITIVITY;
     }
 }
 
