@@ -69,7 +69,8 @@ pub(crate) enum UserInputMessage {
         is_pressed: bool,
     },
     MouseWheel {
-        delta: glam::prelude::DVec2,
+        delta: glam::DVec2,
+        is_virtual: bool,
     },
     Keyboard {
         key: wk::KeyCode,
@@ -266,13 +267,8 @@ impl tea::Model<Message> for Model {
                     if let Some(prev_position) = self.user_input.cursor_position.replace(position)
                         && self.user_input.button.is_some()
                     {
-                        const SENSITIVITY: f64 = 0.1f64.to_radians();
-
                         let delta = position - prev_position;
-                        const PITCH_LIMIT: f64 = std::f64::consts::FRAC_PI_2 - 0.01;
-                        self.camera.yaw -= delta.x * SENSITIVITY;
-                        self.camera.pitch = (self.camera.pitch - delta.y * SENSITIVITY)
-                            .clamp(-PITCH_LIMIT, PITCH_LIMIT);
+                        self.camera.update_euler(delta);
                     }
                 }
                 UserInputMessage::MouseInput { button, is_pressed } => {
@@ -283,19 +279,16 @@ impl tea::Model<Message> for Model {
                         let _ = self.user_input.button.take();
                     }
                 }
-                UserInputMessage::MouseWheel { delta } => {
-                    let rotation = self.camera.rotation();
-                    match &mut self.camera.mode {
-                        camera::CameraMode::Orbit { offset, .. } => {
-                            const MIN_OFFSET: f64 = 0.1;
-                            *offset = (*offset + delta.y).max(MIN_OFFSET);
-                            // TODO: rotate left/right on delta.x
-                        }
-                        camera::CameraMode::Fly { eye, .. } => {
-                            *eye += (rotation * camera::FORWARD) * delta.y;
-                            // TODO: rotate left/right on delta.x
-                        }
-                    }
+                UserInputMessage::MouseWheel { delta, is_virtual } => {
+                    const UNITS_PER_LINE: f64 = 0.1;
+                    const UNITS_PER_PIXEL: f64 = UNITS_PER_LINE / 40.0;
+                    let delta = delta
+                        * if is_virtual {
+                            UNITS_PER_LINE
+                        } else {
+                            UNITS_PER_PIXEL
+                        };
+                    self.camera.update_fovy(delta.y);
                 }
                 UserInputMessage::Keyboard { key, is_pressed } => {
                     let rotation = self.camera.rotation();

@@ -75,6 +75,21 @@ impl CameraModel {
         let proj = camera.perspective(self.fovy as f32);
         proj * view
     }
+
+    pub fn update_fovy(&mut self, delta: f64) {
+        const MIN_FOVY: f64 = 15.0f64.to_radians();
+        const MAX_FOVY: f64 = 120.0f64.to_radians();
+        const SENSITIVITY: f64 = 10.0f64.to_radians();
+        self.fovy = (self.fovy + delta * SENSITIVITY).clamp(MIN_FOVY, MAX_FOVY);
+    }
+
+    pub fn update_euler(&mut self, delta: glam::DVec2) {
+        const SENSITIVITY: f64 = 0.1f64.to_radians();
+
+        const PITCH_LIMIT: f64 = std::f64::consts::FRAC_PI_2;
+        self.yaw -= delta.x * SENSITIVITY;
+        self.pitch = (self.pitch - delta.y * SENSITIVITY).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+    }
 }
 
 impl Camera {

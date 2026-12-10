@@ -15,13 +15,13 @@ Camera state is on the Model with both modes (see "Camera and world up" in
 - [ ] Orbit zoom direction: `offset + delta.y` zooms out on scroll-up while fly moves
       forward; make them agree.
 - [ ] mouse scroll controls fov not x
-- [ ] `CameraModel::fovy` is not read: the projection uses the `90°` hardcoded in
+- [x] `CameraModel::fovy` is not read: the projection uses the `90°` hardcoded in
       `Visualization::new`.
 - [ ] Keyboard movement rework: track held keys in `UserInputModel` and move by
       `velocity · dt` on `Tick` (needs the clock below). Today each key event moves one
       `0.05` step, so speed follows the OS key-repeat rate.
 - [ ] camera rework
-  - [ ] Render `Camera` keeps only viewport, `fovy`, `znear`, `zfar`; the view is the
+  - [x] Render `Camera` keeps only viewport, `fovy`, `znear`, `zfar`; the view is the
         inverse of `(eye, rotation)` instead of `look_at(eye, target, UP)` (open question 2).
         Each mode then only computes `eye`.
 - [ ] Horizontal scroll (`delta.x`) is unused in both modes.
