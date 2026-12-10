@@ -230,11 +230,11 @@ through `update`.
 
 - **Camera frame**: glam's right-handed view convention, `−Z` forward, `X` right, `Y` up.
 - **Camera state is on the Model** (`CameraModel`: yaw/pitch shared by both modes, plus a
-  `CameraMode` enum, fly or orbit around a followed pose); the renderer's `Camera` is
-  rebuilt from it every frame.
+  `CameraMode` enum, fly or orbit around a followed pose). The view is the inverse of the
+  camera pose `(eye, rotation)`: no target and no `look_at` up vector.
 - **World up is a viewer convention (`camera::UP = Y`), not a data conversion.** Transforms
   are relative, so a publisher's tree (ROS `Z`-up or `Y`-up) is stored and rendered as
-  sent. Only what assumes an up depends on it: the view's up, the yaw axis and a path's
+  sent. Only what assumes an up depends on it: the yaw axis, fly up/down and a path's
   default normal (stored as `None` at ingest, resolved at render, so ingest doesn't need
   the Model). One up per session; making it a setting the publisher declares in
   `LogMetadata` is in TODO.md.
@@ -305,17 +305,14 @@ policies, payload and transform math types, shaders, batches.
 1. **Redraw outcome.** Today any processed message requests a redraw. Should
    `update`/`run_once` return an explicit redraw outcome, so messages with no visual
    effect leave the window idle?
-2. **Camera: `target` (point) or `direction`?** [camera.rs](../app/src/visualization/camera.rs)
-   stores `target` and uses `look_at`; `look_to` takes a direction. Same VP either way; the
-   difference is what's natural to drive per frame (orbit vs fly).
-3. **Camera is a mode machine**: one finger = orbit an object, two fingers = fly and snap
+2. **Camera is a mode machine**: one finger = orbit an object, two fingers = fly and snap
    out of orbit. Orbit→fly is determined. **Fly→orbit is underdetermined**: no pivot
    exists in fly state. Raycast the look direction, world origin, nearest data point, last
    target, a followed pose? A UX call disguised as a math problem, and it decides whether
    picking is needed at all.
-4. **Debounce/coalescing — parked.** When revisited: push or pull? Does the frame boundary
+3. **Debounce/coalescing — parked.** When revisited: push or pull? Does the frame boundary
    signal the coalescer to flush, or does the drain loop pull from it?
-5. **Effect teardown.** Lustre-style effects instead of Elm's `subscriptions` mean
+4. **Effect teardown.** Lustre-style effects instead of Elm's `subscriptions` mean
    declarative teardown is *not* free; it's owned by hand. Matters once a long-lived
    source (ws, timer) has to stop.
 
@@ -333,7 +330,7 @@ real subsystems off it.**
 | 2 | Spine wired to the window: messages gate redraws | done |
 | 3 | Effects + a fake source | effects done; the synthetic source runs once at init (no timer yet) |
 | 4 | First geometry with a real VP matrix | done |
-| 5 | Camera as control state: orbit, then fly, then fly→orbit + picking | state on the Model, both modes, drag/wheel/keyboard done; mode switching, fly→orbit and picking open |
+| 5 | Camera as control state: orbit, then fly, then fly→orbit + picking | state on the Model, both modes, view from the pose, drag/fov/keyboard done; mode switching, fly→orbit and picking open |
 | 6 | Time-indexed buffer layer, ingest, rendering at the cursor | stores, ingest, transforms, static + dynamic meshes, point clouds, paths (SDF and miter joins), cursor, follow pose, pose gizmos done; eviction open |
 | 7 | UI chrome: `Element` tree over the viewport | not started |
 

@@ -7,24 +7,13 @@ Open action items, then designs for planned work. How things work today is in
 
 Camera state is on the Model with both modes (see "Camera and world up" in
 [ARCHITECTURE.md](ARCHITECTURE.md)); left: switching modes, the fly→orbit pivot and picking
-(open questions 2–3 there).
+(open question 2 there).
 
 - [ ] Mode switch: nothing constructs `CameraMode::Orbit` yet (init is `Fly`), so orbit
-      drag, zoom and follow have never run. Orbit→fly is determined; fly→orbit needs the
+      drag and follow have never run. Orbit→fly is determined; fly→orbit needs the
       pivot decision.
-- [x] Orbit zoom direction: `offset + delta.y` zooms out on scroll-up while fly moves
-      forward; make them agree.
-- [x] mouse scroll controls fov not x
-- [x] `CameraModel::fovy` is not read: the projection uses the `90°` hardcoded in
-      `Visualization::new`.
-- [ ] Keyboard movement rework: track held keys in `UserInputModel` and move by
-      `velocity · dt` on `Tick` (needs the clock below). Today each key event moves one
-      `0.05` step, so speed follows the OS key-repeat rate.
-- [ ] camera rework
-  - [x] Render `Camera` keeps only viewport, `fovy`, `znear`, `zfar`; the view is the
-        inverse of `(eye, rotation)` instead of `look_at(eye, target, UP)` (open question 2).
-        Each mode then only computes `eye`.
-- [x] Horizontal scroll (`delta.x`) is unused in both modes.
+- [ ] Orbit `offset` has no input since the wheel controls `fovy`.
+- [ ] camera rework: movement on Tick
 - [ ] Touch: `UserInputMessage::Touch` is forwarded but ignored.
 
 ## Sources & ingest
@@ -243,4 +232,6 @@ Pays off only for sparse logs, slow playback and `Paused`.
 - [x] `just checks` validates `unlit.wgsl` with naga first (`unlit_wgsl_validates`, naga as a dev-dependency at wgpu's version). Stage I/O and bind group layouts are still checked only by wgpu at pipeline creation.
 - [x] Join test paths: `/test/path/best` (collinear, gentle arc, 43° bend, right angles) and `/test/path/worst` (hairpins and an exact reversal, segments shorter than the width, duplicate points, a segment parallel to the normal, a helix, a color gradient across a bend, a single point and a single segment), sent once from `synthetic::update`.
 - [x] Camera as control state: `Model::camera` (`CameraModel`), fly and orbit modes.
-- [x] User input: winit events → `Message::UserInput`; drag rotates, wheel zooms, keys move the fly camera.
+- [x] User input: winit events → `Message::UserInput`; drag rotates, wheel changes `fovy`, keys move the fly camera.
+- [x] View from the camera pose: `CameraModel::calc_mvp` inverts `(eye, rotation)`, no `look_at`; the render `Camera` keeps viewport, `znear`, `zfar` and the `mvp`.
+- [x] Wheel → `fovy` (15°–120°) in both modes; line and pixel deltas scaled apart. Horizontal scroll is unused.
