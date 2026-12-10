@@ -35,12 +35,10 @@ impl Visualization {
         let config = handle.config();
 
         let camera = camera::Camera {
-            eye: glam::Vec3::ZERO,
-            target: glam::Vec3::Z,
             viewport: viewport_from_config(config),
-            fovy: 90.0f32.to_radians(),
             znear: 0.1,
             zfar: 100.0,
+            mvp: glam::Mat4::ZERO,
         };
         let bindings = shader::UnlitBindings::new(handle);
         let shader = shader::UnlitShader::new(handle, &bindings);
@@ -112,17 +110,16 @@ impl Visualization {
 
         let mut tf_batch = buffer::TransformBatch::new(&resources.tf_store, root_frame_id);
 
-        let orbit = match &model.camera.mode {
-            camera::CameraMode::Orbit { topic, .. } => *topic,
-            camera::CameraMode::Fly { .. } => None,
-        }
-        // TODO: extrapolate and interpolate pose
-        .and_then(|orbit_topic| resources.pose_topics.get(orbit_topic).query_last(ts))
-        .and_then(|(_, pose)| {
-            self.helper
-                .request_tf(&resources.tf_store, &mut tf_batch, pose.frame_id, ts)
-                .map(|tf_id| (tf_id, pose.tf))
-        });
+        let orbit = model
+            .camera
+            .follow_topic()
+            // TODO: extrapolate and interpolate pose
+            .and_then(|orbit_topic| resources.pose_topics.get(orbit_topic).query_last(ts))
+            .and_then(|(_, pose)| {
+                self.helper
+                    .request_tf(&resources.tf_store, &mut tf_batch, pose.frame_id, ts)
+                    .map(|tf_id| (tf_id, pose.tf))
+            });
 
         for (topic_id, tl) in resources.pose_topics.iter() {
             let topic_metadata = model.topics_metadata.pose.get(&topic_id);
@@ -228,20 +225,12 @@ impl Visualization {
         let tf_frames = tf_batch.response();
 
         {
-            match &model.camera.mode {
-                camera::CameraMode::Orbit { offset, .. } => {
-                    let orbit_tf = orbit
-                        .map(|(tf_id, pose_tf)| {
-                            buffer::Transform::compose(tf_frames[tf_id as usize], pose_tf)
-                        })
-                        .unwrap_or(buffer::Transform::identity());
-                    self.camera
-                        .set_orbit(&orbit_tf, &model.camera.rotation(), *offset);
-                }
-                camera::CameraMode::Fly { translation, .. } => {
-                    self.camera.set_fly(translation, &model.camera.rotation());
-                }
-            }
+            let orbit_tf = orbit
+                .map(|(tf_id, pose_tf)| {
+                    buffer::Transform::compose(tf_frames[tf_id as usize], pose_tf)
+                })
+                .unwrap_or(buffer::Transform::identity());
+            self.camera.mvp = model.camera.calc_mvp(&self.camera, orbit_tf);
             self.bindings.set_camera(
                 render_handle.device(),
                 render_handle.queue(),

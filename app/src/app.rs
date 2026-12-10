@@ -216,7 +216,7 @@ impl tea::Model<Message> for Model {
                     pitch: 0.0,
                     fovy: 90.0f64.to_radians(),
                     mode: camera::CameraMode::Fly {
-                        translation: Default::default(),
+                        eye: Default::default(),
                     },
                 },
                 path_mode: PathMode::MITER,
@@ -291,19 +291,19 @@ impl tea::Model<Message> for Model {
                             *offset = (*offset + delta.y).max(MIN_OFFSET);
                             // TODO: rotate left/right on delta.x
                         }
-                        camera::CameraMode::Fly { translation, .. } => {
-                            *translation += (rotation * camera::FORWARD) * delta.y;
+                        camera::CameraMode::Fly { eye, .. } => {
+                            *eye += (rotation * camera::FORWARD) * delta.y;
                             // TODO: rotate left/right on delta.x
                         }
                     }
                 }
                 UserInputMessage::Keyboard { key, is_pressed } => {
                     let rotation = self.camera.rotation();
-                    if let camera::CameraMode::Fly { translation, .. } = &mut self.camera.mode
+                    if let camera::CameraMode::Fly { eye, .. } = &mut self.camera.mode
                         && is_pressed
                     {
                         const SENSITIVITY: f64 = 0.05;
-                        *translation += match key {
+                        *eye += match key {
                             wk::KeyCode::KeyQ => -camera::UP,
                             wk::KeyCode::KeyE => camera::UP,
                             wk::KeyCode::KeyA => rotation * -camera::RIGHT,
