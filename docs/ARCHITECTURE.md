@@ -229,9 +229,10 @@ through `update`.
 ### Camera and world up ([camera.rs](../app/src/visualization/camera.rs))
 
 - **Camera frame**: glam's right-handed view convention, `−Z` forward, `X` right, `Y` up.
-- **Camera state is on the Model** (`CameraModel`: yaw/pitch shared by both modes, plus a
-  `CameraMode` enum, fly or orbit around a followed pose). The view is the inverse of the
-  camera pose `(eye, rotation)`: no target and no `look_at` up vector.
+- **Camera state is on the Model** (`CameraModel`: `eye` and yaw/pitch shared by both
+  modes, plus a `CameraMode` enum: `Fly`, or `Follow`, attached to a pose with `eye` and
+  yaw/pitch in the pose's frame). The view is the inverse of the camera pose `(eye, rotation)`: no target
+  and no `look_at` up vector.
 - **World up is a viewer convention (`camera::UP = Y`), not a data conversion.** Transforms
   are relative, so a publisher's tree (ROS `Z`-up or `Y`-up) is stored and rendered as
   sent. Only what assumes an up depends on it: the yaw axis, fly up/down and a path's

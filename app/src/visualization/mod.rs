@@ -110,11 +110,11 @@ impl Visualization {
 
         let mut tf_batch = buffer::TransformBatch::new(&resources.tf_store, root_frame_id);
 
-        let orbit = model
+        let follow = model
             .camera
             .follow_topic()
             // TODO: extrapolate and interpolate pose
-            .and_then(|orbit_topic| resources.pose_topics.get(orbit_topic).query_last(ts))
+            .and_then(|follow_topic| resources.pose_topics.get(follow_topic).query_last(ts))
             .and_then(|(_, pose)| {
                 self.helper
                     .request_tf(&resources.tf_store, &mut tf_batch, pose.frame_id, ts)
@@ -225,12 +225,12 @@ impl Visualization {
         let tf_frames = tf_batch.response();
 
         {
-            let orbit_tf = orbit
+            let follow_tf = follow
                 .map(|(tf_id, pose_tf)| {
                     buffer::Transform::compose(tf_frames[tf_id as usize], pose_tf)
                 })
                 .unwrap_or(buffer::Transform::identity());
-            self.camera.mvp = model.camera.calc_mvp(&self.camera, orbit_tf);
+            self.camera.mvp = model.camera.calc_mvp(&self.camera, follow_tf);
             self.bindings.set_camera(
                 render_handle.device(),
                 render_handle.queue(),

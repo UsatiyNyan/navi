@@ -217,9 +217,8 @@ impl tea::Model<Message> for Model {
                     yaw: 0.0,
                     pitch: 0.0,
                     fovy: 90.0f64.to_radians(),
-                    mode: camera::CameraMode::Fly {
-                        eye: Default::default(),
-                    },
+                    eye: Default::default(),
+                    mode: camera::CameraMode::Fly,
                 },
                 path_mode: PathMode::MITER,
             },

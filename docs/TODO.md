@@ -5,14 +5,14 @@ Open action items, then designs for planned work. How things work today is in
 
 ## Camera
 
-Camera state is on the Model with both modes (see "Camera and world up" in
-[ARCHITECTURE.md](ARCHITECTURE.md)); left: switching modes, the fly→orbit pivot and picking
+Camera state is on the Model with fly and follow modes (see "Camera and world up" in
+[ARCHITECTURE.md](ARCHITECTURE.md)); left: switching modes, and the orbit pivot and picking
 (open question 2 there).
 
-- [ ] Mode switch: nothing constructs `CameraMode::Orbit` yet (init is `Fly`), so orbit
-      drag and follow have never run. Orbit→fly is determined; fly→orbit needs the
-      pivot decision.
-- [ ] Orbit `offset` has no input since the wheel controls `fovy`.
+- [ ] Mode switch: nothing constructs `CameraMode::Follow` yet (init is `Fly`), so following
+      a pose has never run. `eye` and yaw/pitch are world-space in `Fly` and pose-relative
+      in `Follow`; a switch converts them through `follow_tf` (or its inverse) so the view
+      doesn't jump.
 - [ ] camera rework: movement on Tick
 - [ ] Touch: `UserInputMessage::Touch` is forwarded but ignored.
 
@@ -201,7 +201,7 @@ Pays off only for sparse logs, slow playback and `Paused`.
       in `Live` the cursor sits exactly on the newest stamp.
 - [x] Missing TF: warned once per frame name (`RenderHelper` on `Visualization`), and
       again if a frame that resolved goes missing later.
-- [x] Follow pose: orbit mode targets a pose topic's position, or the root origin.
+- [x] Follow pose: `CameraMode::Follow { topic }` attaches the camera rigidly to the pose; `(eye, rotation)` are in the pose's frame and composed with `root←pose` (identity when there is no sample).
 - [x] Draw poses: `Visualization::new` registers the built-in axes mesh
       (`synthetic::gizmo_mesh`) in `MeshStore`; each enabled pose topic draws its
       `query_last(ts)` sample as one `batch::StaticMesh` instance of it. No new pipeline.
@@ -231,7 +231,7 @@ Pays off only for sparse logs, slow playback and `Paused`.
 - [x] `UnlitVertex { position: [f32; 3], color: u32 }`, 16 bytes: color is packed rgba8 (`u32::from_le_bytes([r, g, b, a])`), unpacked with `unpack4x8unorm` in every vertex shader (the mesh attribute is `Uint32`).
 - [x] `just checks` validates `unlit.wgsl` with naga first (`unlit_wgsl_validates`, naga as a dev-dependency at wgpu's version). Stage I/O and bind group layouts are still checked only by wgpu at pipeline creation.
 - [x] Join test paths: `/test/path/best` (collinear, gentle arc, 43° bend, right angles) and `/test/path/worst` (hairpins and an exact reversal, segments shorter than the width, duplicate points, a segment parallel to the normal, a helix, a color gradient across a bend, a single point and a single segment), sent once from `synthetic::update`.
-- [x] Camera as control state: `Model::camera` (`CameraModel`), fly and orbit modes.
-- [x] User input: winit events → `Message::UserInput`; drag rotates, wheel changes `fovy`, keys move the fly camera.
+- [x] Camera as control state: `Model::camera` (`CameraModel`), fly and follow modes.
+- [x] User input: winit events → `Message::UserInput`; drag rotates, wheel changes `fovy`, keys move the camera (in the pose's frame when following).
 - [x] View from the camera pose: `CameraModel::calc_mvp` inverts `(eye, rotation)`, no `look_at`; the render `Camera` keeps viewport, `znear`, `zfar` and the `mvp`.
 - [x] Wheel → `fovy` (15°–120°) in both modes; line and pixel deltas scaled apart. Horizontal scroll is unused.

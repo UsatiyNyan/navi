@@ -36,17 +36,15 @@ pub struct CameraModel {
     pub pitch: f64,
     pub fovy: f64, // radians
     pub mode: CameraMode,
+    pub eye: glam::DVec3,
 }
 
 #[derive(Debug, Clone)]
 pub enum CameraMode {
-    Orbit {
-        offset: f64,
+    Follow {
         topic: Option<buffer::TopicId<data::Pose>>,
     },
-    Fly {
-        eye: glam::DVec3,
-    },
+    Fly,
 }
 
 bitflags::bitflags! {
@@ -67,26 +65,26 @@ impl CameraModel {
         Self::rotation_from_yaw_pitch(self.yaw, self.pitch)
     }
 
-    fn rotation_from_yaw_pitch(yaw: f64, pitch: f64) -> glam::DQuat {
+    pub fn rotation_from_yaw_pitch(yaw: f64, pitch: f64) -> glam::DQuat {
         glam::DQuat::from_rotation_y(yaw) * glam::DQuat::from_rotation_x(pitch)
     }
 
     pub fn follow_topic(&self) -> Option<buffer::TopicId<data::Pose>> {
         match &self.mode {
-            CameraMode::Orbit { topic, .. } => *topic,
-            CameraMode::Fly { .. } => None,
+            CameraMode::Follow { topic, .. } => *topic,
+            CameraMode::Fly => None,
         }
     }
 
-    pub fn calc_mvp(&self, camera: &Camera, orbit_tf: transform::Transform) -> glam::Mat4 {
-        let rotation = self.rotation();
-        let eye = match &self.mode {
-            CameraMode::Orbit { offset, .. } => {
-                orbit_tf.translation - (rotation * FORWARD * offset)
-            }
-            CameraMode::Fly { eye, .. } => *eye,
+    pub fn calc_mvp(&self, camera: &Camera, follow_tf: transform::Transform) -> glam::Mat4 {
+        let (rotation, translation) = match &self.mode {
+            CameraMode::Follow { .. } => (
+                follow_tf.rotation * self.rotation(),
+                follow_tf.apply_to_dvec3(self.eye),
+            ),
+            CameraMode::Fly => (self.rotation(), self.eye),
         };
-        let view = glam::DMat4::from_rotation_translation(rotation, eye)
+        let view = glam::DMat4::from_rotation_translation(rotation, translation)
             .inverse()
             .as_mat4();
         let proj = camera.perspective(self.fovy as f32);
@@ -110,12 +108,7 @@ impl CameraModel {
 
     // TODO: store movement, apply on tick via velocity
     pub fn update_movement(&mut self, movement: MovementInput) {
-        let eye = match &mut self.mode {
-            CameraMode::Orbit { .. } => return,
-            CameraMode::Fly { eye } => eye,
-        };
-
-        let rotation = Self::rotation_from_yaw_pitch(self.yaw, self.pitch);
+        let rotation = self.rotation();
 
         let mut delta = glam::DVec3::ZERO;
         if movement.intersects(MovementInput::DOWN) {
@@ -138,7 +131,7 @@ impl CameraModel {
         }
 
         const SENSITIVITY: f64 = 0.05;
-        *eye += delta * SENSITIVITY;
+        self.eye += delta * SENSITIVITY;
     }
 }
 
