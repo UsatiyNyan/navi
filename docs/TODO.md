@@ -3,60 +3,35 @@
 Open action items, then designs for planned work. How things work today is in
 [ARCHITECTURE.md](ARCHITECTURE.md); its "Open questions" are decisions still to make.
 
+## Sources & ingest
+
+- [ ] A clock: nothing sends `Message::Tick`, so `Playing` never advances, and nothing requests a redraw unless a message arrives. A timer effect (Tokio on native, `setTimeout` on wasm) that emits `Tick` while `Playing` (and while `Live`, if sources stay quiet).
+- [ ] Synthetic source on that timer: today `synthetic::live` ingests everything once at init, with the update_type test steps stamped ahead of time (`now + k·5s`). `Live` puts the cursor on the last stamp, so only the final step of the last cycle shows. Send each step when it's due instead.
+- [ ] `conductor.rs`: a failed ingest is only logged; also tell `tea` with a message.
+- [ ] Log switch resets everything: `Resources::default()` (all stores + `MeshStore`), the scrubber range, and `Model::topics_metadata` (ids restart at 0, so old entries would attach to new topics; `or_insert` hides it). One explicit reset message.
+- [ ] Real source (ws) on the same path as the synthetic one: an effect that forwards bytes through `ext.ingest`.
+- [ ] Sink → publisher requests in `navi.fbs`: re-request ranges dropped by eviction, and static mesh metadata after a device loss.
+
 ## Camera
 
-Camera state is on the Model with fly and follow modes (see "Camera and world up" in
-[ARCHITECTURE.md](ARCHITECTURE.md)); left: switching modes, and the orbit pivot and picking
-(open question 2 there).
+Camera state is on the Model with fly and follow modes (see "Camera and world up" in [ARCHITECTURE.md](ARCHITECTURE.md)); left: switching modes, and the orbit pivot and picking (open question 2 there).
 
-- [ ] Mode switch: nothing constructs `CameraMode::Follow` yet (init is `Fly`), so following
-      a pose has never run. `eye` and yaw/pitch are world-space in `Fly` and pose-relative
-      in `Follow`; a switch converts them through `follow_tf` (or its inverse) so the view
-      doesn't jump.
+- [ ] Mode switch: nothing constructs `CameraMode::Follow` yet (init is `Fly`), so following a pose has never run. `eye` and yaw/pitch are world-space in `Fly` and pose-relative in `Follow`; a switch converts them through `follow_tf` (or its inverse) so the view doesn't jump.
 - [ ] camera rework: movement on Tick
 - [ ] Touch: `UserInputMessage::Touch` is forwarded but ignored.
 
-## Sources & ingest
-
-- [ ] A clock: nothing sends `Message::Tick`, so `Playing` never advances, and nothing
-      requests a redraw unless a message arrives. A timer effect (Tokio on native,
-      `setTimeout` on wasm) that emits `Tick` while `Playing` (and while `Live`, if
-      sources stay quiet).
-- [ ] Synthetic source on that timer: today `synthetic::live` ingests everything once at
-      init, with the update_type test steps stamped ahead of time (`now + k·5s`). `Live`
-      puts the cursor on the last stamp, so only the final step of the last cycle shows.
-      Send each step when it's due instead.
-- [ ] `conductor.rs`: a failed ingest is only logged; also tell `tea` with a message.
-- [ ] Log switch resets everything: `Resources::default()` (all stores + `MeshStore`), the
-      scrubber range, and `Model::topics_metadata` (ids restart at 0, so old entries
-      would attach to new topics; `or_insert` hides it). One explicit reset message.
-- [ ] Real source (ws) on the same path as the synthetic one: an effect that forwards
-      bytes through `ext.ingest`.
-- [ ] Sink → publisher requests in `navi.fbs`: re-request ranges dropped by eviction, and
-      static mesh metadata after a device loss.
-
 ## Eviction
 
-- [ ] `Resources::evict_around` exists but is never called, and takes one `margin` for
-      everything. Pick it per store inside: `tf_store` ≥ 1 (hold-last), latched data
-      (static mesh instances, paths) 1. Keep a topic's last `Snapshot` (its later
-      `Incremental` items build on it).
+- [ ] `Resources::evict_around` exists but is never called, and takes one `margin` for everything. Pick it per store inside: `tf_store` ≥ 1 (hold-last), latched data (static mesh instances, paths) 1. Keep a topic's last `Snapshot` (its later `Incremental` items build on it).
 - [ ] Call it once per frame around the cursor (`model.scrubber`).
 
 ## Model / settings
 
-- [ ] `TopicSettings` (visible, color, per-type options): grow `Model::topics_metadata`
-      (`HashMap` per store, `enabled` only today). Reset per-type options if the topic's
-      data is replaced. Merge new topics with `insert` + `debug_assert!(prev.is_none())`
-      instead of `or_insert`, which hides a reset that didn't clear the table.
-- [ ] `root_frame` (hardcoded `/base_link`) becomes a setting, plus
-      `frame_time: FrameTime { Sample, Cursor }`.
-- [ ] World up as a setting: today it is the constant `camera::UP = Y`, read by the path
-      default normal, the view's up and the yaw axis.
-  - [ ] Model state instead of the constant; `CameraModel::rotation` (`Ry(yaw)·Rx(pitch)`)
-        then needs a basis that maps `Y` to the configured up.
-  - [ ] publisher declares it: append an up field to `LogMetadata` in `navi.fbs`, and
-        `Ingested` carries it to the Model
+- [ ] `TopicSettings` (visible, color, per-type options): grow `Model::topics_metadata` (`HashMap` per store, `enabled` only today). Reset per-type options if the topic's data is replaced. Merge new topics with `insert` + `debug_assert!(prev.is_none())` instead of `or_insert`, which hides a reset that didn't clear the table.
+- [ ] `root_frame` (hardcoded `/base_link`) becomes a setting, plus `frame_time: FrameTime { Sample, Cursor }`.
+- [ ] World up as a setting: today it is the constant `camera::UP = Y`, read by the path default normal, the view's up and the yaw axis.
+  - [ ] Model state instead of the constant; `CameraModel::rotation` (`Ry(yaw)·Rx(pitch)`) then needs a basis that maps `Y` to the configured up.
+  - [ ] publisher declares it: append an up field to `LogMetadata` in `navi.fbs`, and `Ingested` carries it to the Model
 
 ## Render
 
@@ -70,19 +45,15 @@ Next, in this order (path design in "Paths"):
 
 ## UI chrome
 
-- [ ] `view` → small `Element` tree (panels, legend, buttons), composited over the
-      viewport. Decide how UI hit-testing coexists with 3D picking (which layer gets the
-      pointer event first?).
-- [ ] Topic list (per store, enable toggles), built from `Resources` at draw time (see
-      "Filtering").
+- [ ] `view` → small `Element` tree (panels, legend, buttons), composited over the viewport. Decide how UI hit-testing coexists with 3D picking (which layer gets the pointer event first?).
+- [ ] Topic list (per store, enable toggles), built from `Resources` at draw time (see "Filtering").
 - [ ] Scrubber + playback controls sending `Scrub` / `SetPlayback` (no sender exists yet).
 
 ## Robustness
 
 - [ ] Errors with meaningful context everywhere (`Result`s instead of `unwrap`/`todo!`).
 - [ ] `render::Lifecycle::resume` on `GpuState::Failed` is `todo!()`.
-- [ ] `Visualization::resize` and the conductor's resize branch ("this smells"); the
-      texture helpers in `texture.rs`.
+- [ ] `Visualization::resize` and the conductor's resize branch ("this smells"); the texture helpers in `texture.rs`.
 
 ## Profiling
 
