@@ -5,19 +5,19 @@ Open action items, then designs for planned work. How things work today is in
 
 ## Sources & ingest
 
-- [ ] A clock: nothing sends `Message::Tick`, so `Playing` never advances, and nothing requests a redraw unless a message arrives. A timer effect (Tokio on native, `setTimeout` on wasm) that emits `Tick` while `Playing` (and while `Live`, if sources stay quiet).
-- [ ] Synthetic source on that timer: today `synthetic::live` ingests everything once at init, with the update_type test steps stamped ahead of time (`now + k·5s`). `Live` puts the cursor on the last stamp, so only the final step of the last cycle shows. Send each step when it's due instead.
+- [ ] Tick only while `Playing`: the clock starts in `Model::init` and never stops, and every processed message requests a redraw, so a paused, idle app still renders ~30×/s. Subscriptions in `tea` (design in "Subscriptions").
+- [ ] Synthetic source on a timer (a subscription, see "Subscriptions"): today `synthetic::live` ingests everything once at init, with the update_type test steps stamped ahead of time (`now + k·5s`). `Live` puts the cursor on the last stamp, so only the final step of the last cycle shows. Send each step when it's due instead.
 - [ ] `conductor.rs`: a failed ingest is only logged; also tell `tea` with a message.
 - [ ] Log switch resets everything: `Resources::default()` (all stores + `MeshStore`), the scrubber range, and `Model::topics_metadata` (ids restart at 0, so old entries would attach to new topics; `or_insert` hides it). One explicit reset message.
-- [ ] Real source (ws) on the same path as the synthetic one: an effect that forwards bytes through `ext.ingest`.
+- [ ] Real source (ws) on the same path as the synthetic one: a subscription that forwards bytes through `ext.ingest`.
 - [ ] Sink → publisher requests in `navi.fbs`: re-request ranges dropped by eviction, and static mesh metadata after a device loss.
 
 ## Camera
 
-Camera state is on the Model with fly and follow modes (see "Camera and world up" in [ARCHITECTURE.md](ARCHITECTURE.md)); left: switching modes, and the orbit pivot and picking (open question 2 there).
+Camera state is on the Model with fly and follow modes (see "Camera and world up" in [ARCHITECTURE.md](ARCHITECTURE.md)); left: switching modes, and the orbit pivot and picking (open question 1 there).
 
 - [ ] Mode switch: nothing constructs `CameraMode::Follow` yet (init is `Fly`), so following a pose has never run. `eye` and yaw/pitch are world-space in `Fly` and pose-relative in `Follow`; a switch converts them through `follow_tf` (or its inverse) so the view doesn't jump.
-- [ ] camera rework: movement on Tick
+- [ ] Camera movement over time: today each key event moves `eye` by one fixed step (`update_movement`, TODO there). Once ticks run only while `Playing`, held movement needs either a `Sub::Tick` while movement is held or velocity is non-zero, or integration per frame in `RedrawRequested` with the frame's `dt` (a 30 Hz tick steps visibly on a 60–144 Hz display).
 - [ ] Touch: `UserInputMessage::Touch` is forwarded but ignored.
 
 ## Eviction
@@ -143,6 +143,21 @@ Known limits:
 
 `synthetic.rs` sends `/test/path/best` and `/test/path/worst` once, one cell per case (see "Completed"); add a case to `best_joins` / `worst_joins`. Also view them at a grazing angle.
 
+## Subscriptions
+
+Elm-style: the model declares what long-running sources it wants as data, `tea::App` diffs that against what runs and starts or cancels tasks. The model holds no handles and never starts or stops anything (one-directional, unlike a cancel flag shared with an effect). Effects stay for one-shot work.
+
+- `Model` gets `type Sub: Eq + Hash + Clone`, `fn subscriptions(&self) -> SmallVec<[Sub; 4]>` and `fn subscribe(sub: &Sub, cs: &Capabilities) -> Task`. The descriptor is the identity: still wanted → keeps running, gone → cancelled, parameters changed → restarted. Keep `speed` out of `Sub::Tick` so a speed change doesn't restart the timer.
+- `App` keeps `running: HashMap<Sub, AbortHandle>` and reconciles at the end of `new()` (after the init effects) and in `run_once` when a message was processed.
+- `lib` has no `futures`, so `abortable(task) -> (Task, AbortHandle)` is ours: shared `Arc<{ aborted: AtomicBool, waker: Mutex<Option<Waker>> }>` (`Send` for the native `Task`); dropping the handle sets `aborted` and wakes; the wrapper returns `Ready` when aborted, re-checking after registering the waker. The inner future is dropped (tokio's sleep deregisters; on wasm the JS timer fires once into a dropped `JsFuture`).
+- App: `Sub::Tick { period_ms }` while `Playing`; the clock loop moves from `init` into `subscribe`, and `SetPlayback` needs no start/stop effects.
+
+Consequences:
+- Each play starts a fresh loop (`prev = now`), so the first `Tick` doesn't carry the paused time.
+- A `Tick` already queued in winit when the sub is cancelled still reaches `update`; `Tick` outside `Playing` must stay a no-op (it is).
+- With no ticks while paused, every processed message is a real change, so `run_once` → redraw stays correct without a dirty flag. Left over: `CursorMoved` without a button held redraws for nothing (bounded by the display rate).
+- Sources fit the same shape: the synthetic source and a ws source (`Sub::Ws { url }`), wanted while a log is open, not only in `Live`.
+
 ## Skipping redraws
 
 Skipping `Tick` itself doesn't work: the cursor and the scrubber still move. What can be
@@ -153,7 +168,7 @@ skipped is the redraw, by waking at the next moment the scene can change:
 - in `Playing { speed }`, wake at `(next_change - cursor) / speed`
   (`ControlFlow::WaitUntil`); `Live` is already event-driven (redraw on `Ingested`).
 
-Pays off only for sparse logs, slow playback and `Paused`.
+Pays off only for sparse logs and slow playback (an idle `Paused` is covered by "Subscriptions").
 
 ## Filtering
 
@@ -206,3 +221,4 @@ Pays off only for sparse logs, slow playback and `Paused`.
 - [x] User input: winit events → `Message::UserInput`; drag rotates, wheel changes `fovy`, keys move the camera (in the pose's frame when following).
 - [x] View from the camera pose: `CameraModel::calc_mvp` inverts `(eye, rotation)`, no `look_at`; the render `Camera` keeps viewport, `znear`, `zfar` and the `mvp`.
 - [x] Wheel → `fovy` (15°–120°) in both modes; line and pixel deltas scaled apart. Horizontal scroll is unused.
+- [x] Clock: an effect from `Model::init` emits `Tick { dt }` every 33 ms with the measured `dt`. `platform::sleep` is `tokio::time::sleep` on native and a `setTimeout` promise on wasm; `platform::now` is `Instant` on native and `performance.now()` on wasm (`std::time::Instant` panics there). A wake later than the next deadline skips the missed ticks instead of bursting.

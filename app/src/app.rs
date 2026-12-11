@@ -205,6 +205,40 @@ impl tea::Model<Message> for Model {
 
     fn init() -> (Self, tea::Effects<Message, Self::Ext>) {
         let ts = buffer::Timestamp::now();
+        let ingest_effect = Box::new(move |cs: &tea::Capabilities<Message, Self::Ext>| {
+            if let Some(ext) = cs.ext().upgrade() {
+                for payload in synthetic::live(ts) {
+                    ext.ingest(payload);
+                }
+            }
+        });
+        let timer_effect = Box::new(move |cs: &tea::Capabilities<Message, Self::Ext>| {
+            const PERIOD: std::time::Duration = std::time::Duration::from_millis(33);
+            let mut prev = platform::now();
+            let mut sleep_until = prev + PERIOD;
+
+            let emit = cs.emitter();
+            cs.spawn(Box::pin(async move {
+                loop {
+                    let now = platform::now();
+                    platform::sleep(sleep_until, now).await;
+                    let Some(emitter) = emit.upgrade() else {
+                        break;
+                    };
+                    let now = platform::now();
+                    sleep_until += PERIOD;
+                    if sleep_until <= now {
+                        sleep_until = now + PERIOD;
+                    }
+                    let delta = now - prev;
+                    prev = now;
+                    emitter.emit(Message::Tick {
+                        dt: buffer::Duration::from_nanos_i128(delta.as_nanos() as i128),
+                    });
+                }
+            }));
+        });
+
         (
             Self {
                 playback: Playback::Paused,
@@ -222,15 +256,7 @@ impl tea::Model<Message> for Model {
                 },
                 path_mode: PathMode::MITER,
             },
-            vec![Box::new(
-                move |cs: &tea::Capabilities<Message, Self::Ext>| {
-                    if let Some(ext) = cs.ext().upgrade() {
-                        for payload in synthetic::live(ts) {
-                            ext.ingest(payload);
-                        }
-                    }
-                },
-            )],
+            vec![ingest_effect, timer_effect],
         )
     }
 

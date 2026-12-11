@@ -61,9 +61,9 @@ borrow (`Fn(&Model) -> Element<Msg>`), never consume; `view` returning `()` mean
 - **Everything external enters through `EventLoopProxy<ConductorMessage>`** (domain
   messages, ingest bytes, render init). It's the async / cross-thread boundary; the
   conductor handles each on the event-loop thread.
-- **Turns:** `about_to_wait` drains the queue through `update`, starts the returned
-  effects, and requests a redraw if anything was processed. `RedrawRequested` calls
-  render. Render is never called from `update` or from an effect.
+- **Turns:** `about_to_wait` drains the queue through `update`, starts the returned effects, and requests a redraw if anything was processed. `RedrawRequested` calls render. Render is never called from `update` or from an effect.
+- **No redraw outcome from `update`:** a processed message is taken as a change. Instead of reporting no-ops, don't send them: a source that would only produce no-op messages shouldn't run (ticks only while `Playing`, via subscriptions).
+- **Clock:** an init effect spawns a loop that emits `Tick { dt }` every 33 ms, with `dt` measured between wakes; a wake past the next deadline skips the missed ticks instead of bursting. It runs from init on, also while `Paused`, until subscriptions replace it.
 - **`render::Lifecycle` knows winit and wgpu, not TEA.** Initialization is async and
   independent of suspend/resume; suspend drops nothing.
 
@@ -87,6 +87,7 @@ borrow (`Fn(&Model) -> Element<Msg>`), never consume; `view` returning `()` mean
 - **`Ext` is an app-defined capability `tea` only passes through.** The app's `IngestExt`
   exposes only `ingest(bytes)`, so effects can't send `RenderInitialized` and the like.
 - Capabilities don't expose the Model or render state.
+- **Effects are one-shot; long-lived sources become Elm-style subscriptions.** Lustre-style effects alone leave teardown owned by hand. With subscriptions the Model declares the sources it wants as data (`Sub::Tick`, later the synthetic and ws sources), and `tea::App` diffs that set after each turn, starting and cancelling tasks; the Model holds no handles. Not built yet (design in TODO "Subscriptions").
 
 ### Platforms
 
@@ -96,6 +97,7 @@ borrow (`Fn(&Model) -> Element<Msg>`), never consume; `view` returning `()` mean
   tasks would stop being polled.
 - Wasm: `start(canvas)` hands the conductor to winit's web loop; `spawn_local`, no `Send`
   (`Rc`), tasks may capture JS values.
+- Time (`platform::sleep`, `platform::now`): `tokio::time::sleep` and `std::time::Instant` on native; a `setTimeout` promise and `performance.now()` on wasm, where `std::time::Instant::now()` panics.
 
 ### Render is *not* an effect
 
@@ -197,8 +199,7 @@ through `update`.
 
 ## Rendering ([visualization/mod.rs](../app/src/visualization/mod.rs))
 
-- **Event-driven redraw, not clocked.** No messages ⇒ no redraw ⇒ genuine idle. Frame rate
-  is an emergent ceiling, never a floor.
+- **Event-driven redraw, not clocked.** No messages ⇒ no redraw ⇒ genuine idle. Frame rate is an emergent ceiling, never a floor. Today the clock ticks while `Paused` too, so the app never goes idle; subscriptions fix that.
 - **No scene diffing.** Camera changes only the view matrix; data changes are known deltas
   (`Snapshot`/`Incremental`). This only holds because data is not in the view tree.
 - **Each buffer region is written at most once per frame.** `queue.write_buffer` is
@@ -303,19 +304,13 @@ policies, payload and transform math types, shaders, batches.
 
 ## Open questions — mine to decide
 
-1. **Redraw outcome.** Today any processed message requests a redraw. Should
-   `update`/`run_once` return an explicit redraw outcome, so messages with no visual
-   effect leave the window idle?
-2. **Camera is a mode machine**: one finger = orbit an object, two fingers = fly and snap
+1. **Camera is a mode machine**: one finger = orbit an object, two fingers = fly and snap
    out of orbit. Orbit→fly is determined. **Fly→orbit is underdetermined**: no pivot
    exists in fly state. Raycast the look direction, world origin, nearest data point, last
    target, a followed pose? A UX call disguised as a math problem, and it decides whether
    picking is needed at all.
-3. **Debounce/coalescing — parked.** When revisited: push or pull? Does the frame boundary
+2. **Debounce/coalescing — parked.** When revisited: push or pull? Does the frame boundary
    signal the coalescer to flush, or does the drain loop pull from it?
-4. **Effect teardown.** Lustre-style effects instead of Elm's `subscriptions` mean
-   declarative teardown is *not* free; it's owned by hand. Matters once a long-lived
-   source (ws, timer) has to stop.
 
 ---
 
@@ -329,7 +324,7 @@ real subsystems off it.**
 | 0 | winit + wgpu window, survives resize | done |
 | 1 | MVU spine: Model, queue, drain-and-fold | done |
 | 2 | Spine wired to the window: messages gate redraws | done |
-| 3 | Effects + a fake source | effects done; the synthetic source runs once at init (no timer yet) |
+| 3 | Effects + a fake source | effects and the clock done; the synthetic source runs once at init (not on a timer yet); subscriptions open |
 | 4 | First geometry with a real VP matrix | done |
 | 5 | Camera as control state: orbit, then fly, then fly→orbit + picking | state on the Model, both modes, view from the pose, drag/fov/keyboard done; mode switching, fly→orbit and picking open |
 | 6 | Time-indexed buffer layer, ingest, rendering at the cursor | stores, ingest, transforms, static + dynamic meshes, point clouds, paths (SDF and miter joins), cursor, follow pose, pose gizmos done; eviction open |

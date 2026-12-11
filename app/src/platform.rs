@@ -42,3 +42,39 @@ impl IngestExt {
             .send_event(conductor::ConductorMessage::Ingest(payload));
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+pub fn window() -> web_sys::Window {
+    web_sys::window().expect("no window")
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn sleep(ending: std::time::Duration, starting: std::time::Duration) {
+    let d = ending.saturating_sub(starting);
+    let ms = d.as_millis().min(i32::MAX as u128) as i32;
+    let promise = web_sys::js_sys::Promise::new(&mut |resolve, _reject| {
+        window()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms)
+            .expect("setTimeout failed");
+    });
+    wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .expect("timeout promise rejected");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn sleep(ending: std::time::Instant, starting: std::time::Instant) {
+    let d = ending.saturating_duration_since(starting);
+    tokio::time::sleep(d).await;
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn now() -> std::time::Duration {
+    let ms = window().performance().expect("no performance").now();
+    std::time::Duration::from_secs_f64(ms / 1000.0)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn now() -> std::time::Instant {
+    std::time::Instant::now()
+}
