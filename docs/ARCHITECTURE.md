@@ -62,8 +62,8 @@ borrow (`Fn(&Model) -> Element<Msg>`), never consume; `view` returning `()` mean
   messages, ingest bytes, render init). It's the async / cross-thread boundary; the
   conductor handles each on the event-loop thread.
 - **Turns:** `about_to_wait` drains the queue through `update`, starts the returned effects, and requests a redraw if anything was processed. `RedrawRequested` calls render. Render is never called from `update` or from an effect.
-- **No redraw outcome from `update`:** a processed message is taken as a change. Instead of reporting no-ops, don't send them: a source that would only produce no-op messages shouldn't run (ticks only while `Playing`, via subscriptions).
-- **Clock:** an init effect spawns a loop that emits `Tick { dt }` every 33 ms, with `dt` measured between wakes; a wake past the next deadline skips the missed ticks instead of bursting. It runs from init on, also while `Paused`, until subscriptions replace it.
+- **No redraw outcome from `update`:** a processed message is taken as a change. Instead of reporting no-ops, don't send them: a source that would only produce no-op messages shouldn't run (ticks only while `Playing` or camera movement is held, via subscriptions).
+- **Clock:** `Subscription::Tick` emits `Tick { dt }` every 33 ms, with `dt` measured between wakes; a wake past the next deadline skips the missed ticks instead of bursting. It's wanted while `Playing` or while camera movement is held, so a paused, idle app doesn't tick.
 - **`render::Lifecycle` knows winit and wgpu, not TEA.** Initialization is async and
   independent of suspend/resume; suspend drops nothing.
 
@@ -98,7 +98,7 @@ borrow (`Fn(&Model) -> Element<Msg>`), never consume; `view` returning `()` mean
   tasks would stop being polled.
 - Wasm: `start(canvas)` hands the conductor to winit's web loop; `spawn_local`, no `Send`
   (`Rc`), tasks may capture JS values.
-- Time (`platform::sleep`, `platform::now`): `tokio::time::sleep` and `std::time::Instant` on native; a `setTimeout` promise and `performance.now()` on wasm, where `std::time::Instant::now()` panics.
+- Time (`platform::MonotonicInstant`, `platform::MonotonicSleep`): `std::time::Instant` and `tokio::time::sleep` on native; `performance.now()` and a `setTimeout` promise on wasm, where `std::time::Instant::now()` panics. Wall-clock time is `buffer::Timestamp::now()` (jiff's `js` feature, `Date.now()` on wasm): ms resolution and not monotonic, so not for `dt`.
 
 ### Render is *not* an effect
 
@@ -200,7 +200,7 @@ through `update`.
 
 ## Rendering ([visualization/mod.rs](../app/src/visualization/mod.rs))
 
-- **Event-driven redraw, not clocked.** No messages ⇒ no redraw ⇒ genuine idle. Frame rate is an emergent ceiling, never a floor. Today the clock ticks while `Paused` too, so the app never goes idle; subscriptions fix that.
+- **Event-driven redraw, not clocked.** No messages ⇒ no redraw ⇒ genuine idle. Frame rate is an emergent ceiling, never a floor. The clock runs only while `Playing` or camera movement is held.
 - **No scene diffing.** Camera changes only the view matrix; data changes are known deltas
   (`Snapshot`/`Incremental`). This only holds because data is not in the view tree.
 - **Each buffer region is written at most once per frame.** `queue.write_buffer` is
@@ -325,7 +325,7 @@ real subsystems off it.**
 | 0 | winit + wgpu window, survives resize | done |
 | 1 | MVU spine: Model, queue, drain-and-fold | done |
 | 2 | Spine wired to the window: messages gate redraws | done |
-| 3 | Effects + a fake source | effects, the clock and `tea` subscriptions done; the clock isn't a subscription yet, and the synthetic source runs once at init (not on a timer yet) |
+| 3 | Effects + a fake source | effects, `tea` subscriptions and the clock as a subscription done; the synthetic source runs once at init (not on a timer yet) |
 | 4 | First geometry with a real VP matrix | done |
 | 5 | Camera as control state: orbit, then fly, then fly→orbit + picking | state on the Model, both modes, view from the pose, drag/fov/keyboard done; mode switching, fly→orbit and picking open |
 | 6 | Time-indexed buffer layer, ingest, rendering at the cursor | stores, ingest, transforms, static + dynamic meshes, point clouds, paths (SDF and miter joins), cursor, follow pose, pose gizmos done; eviction open |

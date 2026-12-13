@@ -2,6 +2,7 @@ use super::{
     platform, synthetic,
     visualization::{camera, data, mesh, transform},
 };
+use bitflags::Flags;
 use lib::{buffer, tea};
 use std::collections::HashMap;
 use winit::{event as we, keyboard as wk};
@@ -76,6 +77,7 @@ pub(crate) enum UserInputMessage {
         key: wk::KeyCode,
         is_pressed: bool,
     },
+    Focused(bool),
 }
 
 #[derive(Debug, Clone)]
@@ -96,6 +98,11 @@ pub struct UserInputModel {
     cursor_position: Option<glam::DVec2>,
     movement: camera::MovementInput,
 }
+impl UserInputModel {
+    fn is_active(&self) -> bool {
+        !self.movement.is_empty()
+    }
+}
 
 #[repr(u32)]
 #[derive(Copy, Clone, Debug)]
@@ -109,6 +116,11 @@ pub(crate) enum Playback {
     Live,
     Playing { speed: f64 },
     Paused,
+}
+impl Playback {
+    fn is_playing(&self) -> bool {
+        matches!(self, Playback::Playing { .. })
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -213,24 +225,6 @@ impl tea::Model<Message> for Model {
                 }
             }
         });
-        let timer_effect = Box::new(move |cs: &tea::Capabilities<Message, Self::Ext>| {
-            const PERIOD: std::time::Duration = std::time::Duration::from_millis(33);
-            let mut sleep = platform::MonotonicSleep::new(PERIOD);
-
-            let emit = cs.emitter();
-            cs.spawn(Box::pin(async move {
-                loop {
-                    let delta = sleep.sleep().await;
-                    let Some(emitter) = emit.upgrade() else {
-                        break;
-                    };
-                    emitter.emit(Message::Tick {
-                        dt: buffer::Duration::from_nanos_i128(delta.as_nanos() as i128),
-                    });
-                }
-            }));
-        });
-
         (
             Self {
                 playback: Playback::Paused,
@@ -248,7 +242,7 @@ impl tea::Model<Message> for Model {
                 },
                 path_mode: PathMode::MITER,
             },
-            vec![ingest_effect, timer_effect],
+            vec![ingest_effect],
         )
     }
 
@@ -258,6 +252,10 @@ impl tea::Model<Message> for Model {
                 if let (Some(cursor), Playback::Playing { speed }) = (self.scrubber, self.playback)
                 {
                     self.scrubber = Some(cursor + dt.mul_f64(speed));
+                }
+
+                if self.user_input.is_active() {
+                    self.camera.update_movement(self.user_input.movement, dt);
                 }
             }
             Message::Scrub { cursor } => {
@@ -323,7 +321,13 @@ impl tea::Model<Message> for Model {
                     } else {
                         self.user_input.movement.difference(movement)
                     };
-                    self.camera.update_movement(self.user_input.movement);
+                }
+                UserInputMessage::Focused(focused) => {
+                    if focused {
+                        // pass
+                    } else {
+                        self.user_input.movement.clear();
+                    }
                 }
             },
         }
@@ -331,6 +335,12 @@ impl tea::Model<Message> for Model {
     }
 
     fn subscriptions(&self) -> tea::Subscriptions<Self::Sub> {
+        if self.user_input.is_active() || self.playback.is_playing() {
+            return tea::Subscriptions::from_slice(&[Subscription::Tick {
+                dt: std::time::Duration::from_millis(33),
+            }]);
+        }
+
         Default::default()
     }
 
@@ -338,13 +348,32 @@ impl tea::Model<Message> for Model {
         sub: &Self::Sub,
         cs: &tea::Capabilities<Message, Self::Ext>,
     ) -> impl lib::platform::PlatformFuture<()> + 'static {
-        let _ = (sub, cs);
-        async move {}
+        let sub = *sub;
+        let emit = cs.emitter();
+
+        async move {
+            match sub {
+                Subscription::Tick { dt } => {
+                    let mut sleep = platform::MonotonicSleep::new(dt);
+                    loop {
+                        let delta = sleep.sleep().await;
+                        let Some(emitter) = emit.upgrade() else {
+                            break;
+                        };
+                        emitter.emit(Message::Tick {
+                            dt: buffer::Duration::from_nanos_i128(delta.as_nanos() as i128),
+                        });
+                    }
+                }
+            }
+        }
     }
 }
 
 #[derive(PartialEq, Eq, Clone, Copy, Hash)]
-pub enum Subscription {}
+pub enum Subscription {
+    Tick { dt: std::time::Duration },
+}
 
 pub(crate) fn ingest(
     resources: &mut Resources,

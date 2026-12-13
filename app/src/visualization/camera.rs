@@ -106,8 +106,7 @@ impl CameraModel {
         self.pitch = (self.pitch - delta.y * SENSITIVITY).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     }
 
-    // TODO: store movement, apply on tick via velocity
-    pub fn update_movement(&mut self, movement: MovementInput) {
+    pub fn update_movement(&mut self, movement: MovementInput, dt: buffer::Duration) {
         let rotation = self.rotation();
 
         let mut delta = glam::DVec3::ZERO;
@@ -129,9 +128,10 @@ impl CameraModel {
         if movement.intersects(MovementInput::FORWARD) {
             delta += rotation * FORWARD;
         }
+        delta = delta.normalize_or_zero();
 
-        const SENSITIVITY: f64 = 0.05;
-        self.eye += delta * SENSITIVITY;
+        const SENSITIVITY: f64 = 2.0;
+        self.eye += delta * dt.as_secs_f64() * SENSITIVITY;
     }
 }
 

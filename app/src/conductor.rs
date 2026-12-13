@@ -166,6 +166,12 @@ impl wa::ApplicationHandler<ConductorMessage> for Conductor {
                         }));
                 }
             }
+            we::WindowEvent::Focused(focused) => {
+                self.tea
+                    .enqueue(app::Message::UserInput(app::UserInputMessage::Focused(
+                        focused,
+                    )));
+            }
             _ => {}
         }
     }
