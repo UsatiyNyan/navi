@@ -7,8 +7,9 @@ edition = "2024"
 anyhow.workspace = true
 jiff.workspace = true
 log.workspace = true
-smallvec = "1.16.4"
+smallvec.workspace = true
 winit.workspace = true
+futures-util.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 wgpu = { workspace = true, features = ["wgsl", "vulkan", "std", "wgpu-core"] }

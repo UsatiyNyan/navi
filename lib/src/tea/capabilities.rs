@@ -1,32 +1,17 @@
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::{self, Arc};
+use crate::platform::*;
 use std::{
     pin::Pin,
     rc::{self, Rc},
 };
 
-pub trait Emitter<Message> {
+pub trait Emitter<Message>: PlatformSendSync {
     fn emit(&self, message: Message);
 }
+pub type EmitterPtr<Message> = PlatformPtr<dyn Emitter<Message>>;
 
-#[cfg(target_arch = "wasm32")]
-pub type EmitterPtr<Message> = Rc<dyn Emitter<Message>>;
+pub type ExtPtr<Ext> = PlatformPtr<Ext>;
 
-#[cfg(not(target_arch = "wasm32"))]
-pub type EmitterPtr<Message> = Arc<dyn Emitter<Message> + Send + Sync>;
-
-#[cfg(target_arch = "wasm32")]
-pub type ExtPtr<Ext> = Rc<Ext>;
-
-#[cfg(not(target_arch = "wasm32"))]
-pub type ExtPtr<Ext> = Arc<Ext>;
-
-#[cfg(target_arch = "wasm32")]
-pub type Task = Pin<Box<dyn Future<Output = ()> + 'static>>;
-
-#[cfg(not(target_arch = "wasm32"))]
-pub type Task = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
-
+pub type Task = Pin<Box<dyn PlatformFuture<()> + 'static>>;
 pub trait Spawner {
     fn spawn(&self, task: Task);
 }
@@ -46,24 +31,12 @@ impl<Message, Ext> Capabilities<Message, Ext> {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub fn emitter(&self) -> rc::Weak<dyn Emitter<Message> + 'static> {
-        Rc::downgrade(&self.emitter)
+    pub fn emitter(&self) -> PlatformWeak<dyn Emitter<Message> + 'static> {
+        PlatformPtr::downgrade(&self.emitter)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn emitter(&self) -> sync::Weak<dyn Emitter<Message> + Send + Sync + 'static> {
-        Arc::downgrade(&self.emitter)
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn ext(&self) -> rc::Weak<Ext> {
-        Rc::downgrade(&self.ext)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn ext(&self) -> sync::Weak<Ext> {
-        Arc::downgrade(&self.ext)
+    pub fn ext(&self) -> PlatformWeak<Ext> {
+        PlatformPtr::downgrade(&self.ext)
     }
 
     pub fn spawner(&self) -> rc::Weak<dyn Spawner + 'static> {
