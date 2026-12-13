@@ -87,7 +87,8 @@ borrow (`Fn(&Model) -> Element<Msg>`), never consume; `view` returning `()` mean
 - **`Ext` is an app-defined capability `tea` only passes through.** The app's `IngestExt`
   exposes only `ingest(bytes)`, so effects can't send `RenderInitialized` and the like.
 - Capabilities don't expose the Model or render state.
-- **Effects are one-shot; long-lived sources become Elm-style subscriptions.** Lustre-style effects alone leave teardown owned by hand. With subscriptions the Model declares the sources it wants as data (`Sub::Tick`, later the synthetic and ws sources), and `tea::App` diffs that set after each turn, starting and cancelling tasks; the Model holds no handles. Not built yet (design in TODO "Subscriptions").
+- **Effects are one-shot; long-lived sources are Elm-style subscriptions.** Lustre-style effects alone leave teardown owned by hand. `Model::subscriptions(&self)` declares the wanted sources as data (`type Sub: Eq + Hash + Clone`); the descriptor is the identity: still wanted → keeps running, gone → cancelled, parameters changed → restarted. The Model holds no handles and never starts or stops anything.
+- **`App` reconciles** after `new()` (after the init effects) and after each turn that processed a message: it keeps `HashMap<Sub, SubscriptionHandle>`, drops handles no longer wanted, and spawns `Model::subscribe(sub, cs)` for new ones. `subscribe` returns an unboxed `impl PlatformFuture<()>`, so the runtime boxes once, after wrapping it in `futures_util::future::abortable`. `SubscriptionHandle` aborts on `Drop` (a bare `AbortHandle` doesn't), so removal and dropping `App` both cancel; the inner future is dropped (tokio's sleep deregisters; on wasm the JS timer fires once into a dropped `JsFuture`).
 
 ### Platforms
 
@@ -324,7 +325,7 @@ real subsystems off it.**
 | 0 | winit + wgpu window, survives resize | done |
 | 1 | MVU spine: Model, queue, drain-and-fold | done |
 | 2 | Spine wired to the window: messages gate redraws | done |
-| 3 | Effects + a fake source | effects and the clock done; the synthetic source runs once at init (not on a timer yet); subscriptions open |
+| 3 | Effects + a fake source | effects, the clock and `tea` subscriptions done; the clock isn't a subscription yet, and the synthetic source runs once at init (not on a timer yet) |
 | 4 | First geometry with a real VP matrix | done |
 | 5 | Camera as control state: orbit, then fly, then fly→orbit + picking | state on the Model, both modes, view from the pose, drag/fov/keyboard done; mode switching, fly→orbit and picking open |
 | 6 | Time-indexed buffer layer, ingest, rendering at the cursor | stores, ingest, transforms, static + dynamic meshes, point clouds, paths (SDF and miter joins), cursor, follow pose, pose gizmos done; eviction open |

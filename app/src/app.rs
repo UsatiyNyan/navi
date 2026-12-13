@@ -202,6 +202,7 @@ pub struct TopicMetadata {
 
 impl tea::Model<Message> for Model {
     type Ext = platform::IngestExt;
+    type Sub = Subscription;
 
     fn init() -> (Self, tea::Effects<Message, Self::Ext>) {
         let ts = buffer::Timestamp::now();
@@ -337,7 +338,22 @@ impl tea::Model<Message> for Model {
         }
         Default::default()
     }
+
+    fn subscriptions(&self) -> tea::Subscriptions<Self::Sub> {
+        Default::default()
+    }
+
+    fn subscribe(
+        sub: &Self::Sub,
+        cs: &tea::Capabilities<Message, Self::Ext>,
+    ) -> impl lib::platform::PlatformFuture<()> + 'static {
+        let _ = (sub, cs);
+        async move {}
+    }
 }
+
+#[derive(PartialEq, Eq, Clone, Copy, Hash)]
+pub enum Subscription {}
 
 pub(crate) fn ingest(
     resources: &mut Resources,
