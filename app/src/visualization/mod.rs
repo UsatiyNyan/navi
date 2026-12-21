@@ -102,7 +102,7 @@ impl Visualization {
         let Some(root_frame_id) = resources.tf_store.lookup(&model.root_frame) else {
             anyhow::bail!("root_frame={} not found", &model.root_frame);
         };
-        let Some(ts) = model.scrubber else {
+        let Some(ts) = model.scrubber_ts() else {
             anyhow::bail!("no timestamp");
         };
 

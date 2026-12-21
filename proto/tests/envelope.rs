@@ -100,7 +100,7 @@ fn update_roundtrips_point_cloud_and_static_transform() {
 }
 
 #[test]
-fn metadata_roundtrips_static_mesh_and_open_ended_log() {
+fn metadata_roundtrips_static_mesh_and_log() {
     let mut fbb = FlatBufferBuilder::new();
     let mesh_id = fbb.create_string("cube");
     let vertices = fbb.create_vector(&[
@@ -122,7 +122,7 @@ fn metadata_roundtrips_static_mesh_and_open_ended_log() {
         &mut fbb,
         &LogMetadataArgs {
             start: Some(&Time::new(100, 0)),
-            end: None, // still recording
+            end: Some(&Time::new(200, 0)),
         },
     );
     let metadata = Metadata::create(
@@ -139,8 +139,8 @@ fn metadata_roundtrips_static_mesh_and_open_ended_log() {
     let metadata = envelope.body_as_metadata().unwrap();
 
     let log = metadata.log().unwrap();
-    assert_eq!(log.start(), Some(&Time::new(100, 0)));
-    assert!(log.end().is_none());
+    assert_eq!(log.start(), &Time::new(100, 0));
+    assert_eq!(log.end(), &Time::new(200, 0));
 
     let mesh = metadata.meshes().unwrap().get(0);
     assert_eq!(mesh.mesh_id(), "cube");

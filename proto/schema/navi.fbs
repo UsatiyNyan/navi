@@ -137,8 +137,8 @@ table StaticMesh {
 }
 
 table LogMetadata {
-  start: Time; // absent: unknown
-  end: Time;   // absent: unknown or still recording
+  start: Time (required);
+  end: Time (required);
 }
 
 table Metadata {

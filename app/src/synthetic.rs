@@ -82,23 +82,14 @@ const JOINS_WIDTH: f32 = 0.05;
 type Polyline = Vec<(glam::Vec3, [u8; 4])>;
 
 pub(crate) fn live(now: buffer::Timestamp) -> Vec<BufferPayload> {
-    let mut payloads = vec![metadata(now), update(now)];
+    let mut payloads = vec![metadata(), update(now)];
     payloads.extend(steps(now));
     payloads
 }
 
-fn metadata(now: buffer::Timestamp) -> BufferPayload {
+// live: no LogMetadata, the range comes from sample stamps
+fn metadata() -> BufferPayload {
     let mut fbb = FlatBufferBuilder::new();
-
-    let start = time(now);
-    // live: end is absent, still recording
-    let log = proto::LogMetadata::create(
-        &mut fbb,
-        &proto::LogMetadataArgs {
-            start: Some(&start),
-            end: None,
-        },
-    );
 
     let mesh_id = fbb.create_string("cube");
     let vertices = fbb.create_vector(&cube_vertices(glam::Vec3::ZERO, 1.0));
@@ -116,7 +107,7 @@ fn metadata(now: buffer::Timestamp) -> BufferPayload {
     let metadata = proto::Metadata::create(
         &mut fbb,
         &proto::MetadataArgs {
-            log: Some(log),
+            log: None,
             meshes: Some(meshes),
         },
     );

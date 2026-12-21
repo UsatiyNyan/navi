@@ -6,10 +6,15 @@ Open action items, then designs for planned work. How things work today is in
 ## Sources & ingest
 
 - [ ] Synthetic source on a timer (a subscription): today `synthetic::live` ingests everything once at init, with the update_type test steps stamped ahead of time (`now + k·5s`). `Live` puts the cursor on the last stamp, so only the final step of the last cycle shows. Send each step when it's due instead.
-- [ ] `conductor.rs`: a failed ingest is only logged; also tell `tea` with a message.
-- [ ] Log switch resets everything: `Resources::default()` (all stores + `MeshStore`), the scrubber range, and `Model::topics_metadata` (ids restart at 0, so old entries would attach to new topics; `or_insert` hides it). One explicit reset message.
 - [ ] Real source (ws) on the same path as the synthetic one: a subscription (`Subscription::Ws { url }`, wanted while a log is open, not only in `Live`) that forwards bytes through `ext.ingest`.
 - [ ] Sink → publisher requests in `navi.fbs`: re-request ranges dropped by eviction, and static mesh metadata after a device loss.
+- [ ] Log switch resets everything: `Resources::default()` (all stores + `MeshStore`), the scrubber range, and `Model::topics_metadata` (ids restart at 0, so old entries would attach to new topics; `or_insert` hides it). One explicit reset message.
+- [ ] `conductor.rs`: a failed ingest is only logged; also tell `tea` with a message.
+
+## Eviction
+
+- [ ] `Resources::evict_around` exists but is never called, and takes one `margin` for everything. Pick it per store inside: `tf_store` ≥ 1 (hold-last), latched data (static mesh instances, paths) 1. Keep a topic's last `Snapshot` (its later `Incremental` items build on it).
+- [ ] Call it once per frame around the cursor (`model.scrubber`).
 
 ## Camera
 
@@ -17,11 +22,6 @@ Camera state is on the Model with fly and follow modes (see "Camera and world up
 
 - [ ] Mode switch: nothing constructs `CameraMode::Follow` yet (init is `Fly`), so following a pose has never run. `eye` and yaw/pitch are world-space in `Fly` and pose-relative in `Follow`; a switch converts them through `follow_tf` (or its inverse) so the view doesn't jump.
 - [ ] Touch: `UserInputMessage::Touch` is forwarded but ignored.
-
-## Eviction
-
-- [ ] `Resources::evict_around` exists but is never called, and takes one `margin` for everything. Pick it per store inside: `tf_store` ≥ 1 (hold-last), latched data (static mesh instances, paths) 1. Keep a topic's last `Snapshot` (its later `Incremental` items build on it).
-- [ ] Call it once per frame around the cursor (`model.scrubber`).
 
 ## Model / settings
 

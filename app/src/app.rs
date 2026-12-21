@@ -47,7 +47,7 @@ impl Resources {
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
     Tick { dt: buffer::Duration },
-    Scrub { cursor: buffer::Timestamp },
+    Scrub { scrubber: buffer::Duration },
     SetPlayback(Playback),
 
     UserInput(UserInputMessage),
@@ -83,13 +83,21 @@ pub(crate) enum UserInputMessage {
 #[derive(Debug, Clone)]
 pub(crate) struct Model {
     pub playback: Playback,
-    pub scrubber: Option<buffer::Timestamp>,
-    pub scrubber_range: ScrubberRange,
+    pub scrubber: buffer::Duration,
+    pub scrubber_range: Option<ScrubberRange>,
+    pub update_period: buffer::Duration,
+
     pub topics_metadata: TopicsMetadata,
     pub root_frame: String,
     pub user_input: UserInputModel,
     pub camera: camera::CameraModel,
     pub path_mode: PathMode,
+    pub eviction_window: buffer::Duration,
+}
+impl Model {
+    pub(crate) fn scrubber_ts(&self) -> Option<buffer::Timestamp> {
+        self.scrubber_range.map(|r| r.start + self.scrubber)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -112,71 +120,73 @@ pub enum PathMode {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Playback {
-    Live,
-    Playing { speed: f64 },
+pub(crate) struct Playback {
+    state: PlaybackState,
+    mode: PlaybackMode,
+    speed: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum PlaybackState {
+    Playing,
     Paused,
 }
-impl Playback {
-    fn is_playing(&self) -> bool {
-        matches!(self, Playback::Playing { .. })
+impl PlaybackState {
+    pub fn is_playing(&self) -> bool {
+        matches!(self, PlaybackState::Playing)
+    }
+    pub fn is_paused(&self) -> bool {
+        matches!(self, PlaybackState::Paused)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum PlaybackMode {
+    Live,
+    Log,
+}
+impl PlaybackMode {
+    fn is_live(&self) -> bool {
+        matches!(self, PlaybackMode::Live)
+    }
+    fn is_log(&self) -> bool {
+        matches!(self, PlaybackMode::Log)
     }
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Ingested {
-    scrubber_range: ScrubberRange,
+    update_range: Option<ScrubberRange>,
+    metadata_range: Option<ScrubberRange>,
     new_topics: TopicsMetadata,
+}
+
+impl Ingested {
+    fn accum_update_ts(&mut self, ts: buffer::Timestamp) {
+        match &mut self.update_range {
+            Some(range) => {
+                range.start = range.start.min(ts);
+                range.end = range.end.max(ts);
+            }
+            None => {
+                self.update_range = Some(ScrubberRange { start: ts, end: ts });
+            }
+        }
+    }
+
+    fn set_metadata(&mut self, start: buffer::Timestamp, end: buffer::Timestamp) {
+        self.metadata_range = Some(ScrubberRange { start, end });
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ScrubberRange {
-    pub start: Option<buffer::Timestamp>,
-    pub end: Option<buffer::Timestamp>,
+    pub start: buffer::Timestamp,
+    pub end: buffer::Timestamp,
 }
-
 impl ScrubberRange {
-    pub fn accum_ts(&mut self, ts: buffer::Timestamp) {
-        self.accum_ts_start(ts);
-        self.accum_ts_end(ts);
-    }
-    pub fn accum_ts_start(&mut self, ts: buffer::Timestamp) {
-        self.start = Some(match self.start {
-            Some(value) => value.min(ts),
-            None => ts,
-        });
-    }
-    pub fn accum_ts_end(&mut self, ts: buffer::Timestamp) {
-        self.end = Some(match self.end {
-            Some(value) => value.max(ts),
-            None => ts,
-        });
-    }
-    pub fn accum_range(&mut self, other: Self) {
-        self.start = Self::combine_start(self.start, other.start);
-        self.end = Self::combine_end(self.end, other.end);
-    }
-    pub fn combine_start(
-        a: Option<buffer::Timestamp>,
-        b: Option<buffer::Timestamp>,
-    ) -> Option<buffer::Timestamp> {
-        match (a, b) {
-            (None, None) => None,
-            (None, Some(b)) => Some(b),
-            (Some(a), None) => Some(a),
-            (Some(a), Some(b)) => Some(a.min(b)),
-        }
-    }
-    pub fn combine_end(
-        a: Option<buffer::Timestamp>,
-        b: Option<buffer::Timestamp>,
-    ) -> Option<buffer::Timestamp> {
-        match (a, b) {
-            (None, None) => None,
-            (None, Some(b)) => Some(b),
-            (Some(a), None) => Some(a),
-            (Some(a), Some(b)) => Some(a.max(b)),
-        }
+    pub fn duration(&self) -> buffer::Duration {
+        self.end.duration_since(self.start)
     }
 }
 
@@ -227,9 +237,15 @@ impl tea::Model<Message> for Model {
         });
         (
             Self {
-                playback: Playback::Paused,
-                scrubber: Some(ts),
+                playback: Playback {
+                    state: PlaybackState::Paused,
+                    mode: PlaybackMode::Live,
+                    speed: 1.0,
+                },
+                scrubber: Default::default(),
                 scrubber_range: Default::default(),
+                update_period: buffer::Duration::from_millis(33),
+
                 topics_metadata: Default::default(),
                 root_frame: "/base_link".into(),
                 user_input: Default::default(),
@@ -241,33 +257,113 @@ impl tea::Model<Message> for Model {
                     mode: camera::CameraMode::Fly,
                 },
                 path_mode: PathMode::MITER,
+                eviction_window: buffer::Duration::from_secs(180),
             },
             vec![ingest_effect],
         )
     }
 
     fn update(&mut self, message: Message) -> tea::Effects<Message, Self::Ext> {
+        #[allow(unused_mut)]
+        let mut effects = tea::Effects::default();
+
         match message {
             Message::Tick { dt } => {
-                if let (Some(cursor), Playback::Playing { speed }) = (self.scrubber, self.playback)
+                if self.playback.state.is_playing()
+                    && let Some(scrubber_range) = self.scrubber_range
                 {
-                    self.scrubber = Some(cursor + dt.mul_f64(speed));
-                }
+                    const MIN_SPEED: f64 = 0.0;
+                    const MAX_SPEED: f64 = 64.0;
+                    let speed = self.playback.speed.clamp(MIN_SPEED, MAX_SPEED);
+                    let scrubber = self.scrubber + dt.mul_f64(speed);
+                    self.scrubber = match self.playback.mode {
+                        PlaybackMode::Live => scrubber,
+                        PlaybackMode::Log => scrubber.min(scrubber_range.duration()),
+                    }
+                    .max(Default::default());
 
+                    if self.playback.mode.is_live() && self.scrubber >= scrubber_range.duration() {
+                        self.playback.speed = 1.0;
+                    }
+
+                    // TODO: start effect evict_around
+                }
                 if self.user_input.is_active() {
                     self.camera.update_movement(self.user_input.movement, dt);
                 }
             }
-            Message::Scrub { cursor } => {
-                self.scrubber = Some(cursor);
-                self.playback = Playback::Paused;
+            Message::Scrub { scrubber } => {
+                if let Some(scrubber_range) = self.scrubber_range {
+                    self.scrubber = scrubber.clamp(Default::default(), scrubber_range.duration());
+                }
             }
             Message::SetPlayback(playback) => self.playback = playback,
             Message::Ingested(ingested) => {
-                self.scrubber_range.accum_range(ingested.scrubber_range);
                 self.topics_metadata.update_from(ingested.new_topics);
-                if let Playback::Live = self.playback {
-                    self.scrubber = self.scrubber_range.end;
+
+                let prev_scrubber_range = self.scrubber_range;
+                match self.playback.mode {
+                    PlaybackMode::Live => {
+                        // In Live mode the only persistent storage is the local cache.
+                        // That means only data within `eviction_window` is preserved.
+                        // View shall present from Model a scrubber within `eviction_window`.
+
+                        // metadata_range is ignored
+                        let ingested_range = ingested.update_range;
+
+                        // assert(eviction_window >= ingested_range)
+                        if let Some(ingested_range) = ingested_range
+                            && ingested_range.duration() > self.eviction_window
+                        {
+                            log::error!(
+                                "trying to ingest longer duration of data={} than eviction_window={} allows, data will be lost in Live mode",
+                                ingested_range.duration(),
+                                self.eviction_window
+                            );
+                        }
+
+                        let ingested_range = match (prev_scrubber_range, ingested_range) {
+                            (None, None) => None,
+                            (None, Some(y)) => Some(y),
+                            (Some(x), None) => Some(x),
+                            (Some(x), Some(y)) => Some(ScrubberRange {
+                                start: x.start.min(y.start),
+                                end: x.end.max(y.end),
+                            }),
+                        };
+                        let scrubber_range = ingested_range.map(|r| ScrubberRange {
+                            start: r.start.max(r.end - self.eviction_window),
+                            end: r.end,
+                        });
+
+                        let scrubber_compensation = prev_scrubber_range
+                            .zip(scrubber_range)
+                            .map(|(x, y)| x.start.duration_until(y.start))
+                            .unwrap_or_default();
+
+                        self.scrubber = self
+                            .scrubber
+                            .saturating_sub(scrubber_compensation)
+                            .max(Default::default());
+                        self.scrubber_range = scrubber_range;
+                    }
+                    PlaybackMode::Log => {
+                        // In Log mode metadata is known.
+                        // On new metadata range - all data has been reset in ingest.
+
+                        // update_range is ignored
+                        let ingested_range = ingested.metadata_range;
+                        match (&mut self.scrubber_range, ingested_range) {
+                            (None, Some(ingested)) => {
+                                self.scrubber_range = Some(ingested);
+                            }
+                            (Some(_), Some(other)) => {
+                                self.scrubber_range = Some(other);
+                                self.scrubber = Default::default();
+                            }
+                            _ => (),
+                        }
+                    }
                 }
             }
             Message::UserInput(input) => match input {
@@ -331,17 +427,19 @@ impl tea::Model<Message> for Model {
                 }
             },
         }
-        Default::default()
+        effects
     }
 
     fn subscriptions(&self) -> tea::Subscriptions<Self::Sub> {
-        if self.user_input.is_active() || self.playback.is_playing() {
-            return tea::Subscriptions::from_slice(&[Subscription::Tick {
-                dt: std::time::Duration::from_millis(33),
-            }]);
+        let mut subscriptions = tea::Subscriptions::default();
+
+        if self.user_input.is_active() || self.playback.state.is_playing() {
+            subscriptions.push(Subscription::Tick {
+                dt: std::time::Duration::from_nanos_u128(self.update_period.as_nanos() as u128),
+            });
         }
 
-        Default::default()
+        subscriptions
     }
 
     fn subscribe(
@@ -388,25 +486,21 @@ pub(crate) fn ingest(
 
     if let Some(metadata) = envelope.body_as_metadata() {
         if let Some(log) = metadata.log() {
-            if let Some(start) = log.start() {
-                match timestamp(start) {
-                    Ok(ts) => {
-                        result.scrubber_range.accum_ts_start(ts);
-                    }
-                    Err(e) => {
-                        log::error!("log.start {e}");
-                    }
+            let start = timestamp(log.start()).inspect_err(|e| {
+                log::error!("log.start {e}");
+            });
+            let end = timestamp(log.end()).inspect_err(|e| {
+                log::error!("log.end {e}");
+            });
+            if let Ok(start) = start
+                && let Ok(end) = end
+            {
+                if end >= start {
+                    result.set_metadata(start, end);
+                } else {
+                    log::error!("log.end is before log.start");
                 }
-            }
-            if let Some(end) = log.end() {
-                match timestamp(end) {
-                    Ok(ts) => {
-                        result.scrubber_range.accum_ts_end(ts);
-                    }
-                    Err(e) => {
-                        log::error!("log.end {e}");
-                    }
-                }
+                // TODO: clear resources
             }
         }
         if let Some(meshes) = metadata.meshes() {
@@ -437,7 +531,7 @@ pub(crate) fn ingest(
                     }
                 };
                 if let Some(ts) = ts {
-                    result.scrubber_range.accum_ts(ts);
+                    result.accum_update_ts(ts);
                 }
                 let child = resources.tf_store.intern(child_id);
                 let parent = resources.tf_store.intern(parent_id);
@@ -455,7 +549,7 @@ pub(crate) fn ingest(
                 else {
                     continue;
                 };
-                result.scrubber_range.accum_ts(ts);
+                result.accum_update_ts(ts);
                 if let Some(metadata) = metadata {
                     result.new_topics.pose.insert(topic_id, metadata);
                 }
@@ -478,7 +572,7 @@ pub(crate) fn ingest(
                 ) else {
                     continue;
                 };
-                result.scrubber_range.accum_ts(ts);
+                result.accum_update_ts(ts);
                 if let Some(metadata) = metadata {
                     result.new_topics.pcl.insert(topic_id, metadata);
                 }
@@ -503,7 +597,7 @@ pub(crate) fn ingest(
                 ) else {
                     continue;
                 };
-                result.scrubber_range.accum_ts(ts);
+                result.accum_update_ts(ts);
                 if let Some(metadata) = metadata {
                     result.new_topics.dmesh.insert(topic_id, metadata);
                 }
@@ -530,7 +624,7 @@ pub(crate) fn ingest(
                 ) else {
                     continue;
                 };
-                result.scrubber_range.accum_ts(ts);
+                result.accum_update_ts(ts);
                 if let Some(metadata) = metadata {
                     result.new_topics.smesh.insert(topic_id, metadata);
                 }
@@ -559,7 +653,7 @@ pub(crate) fn ingest(
                 else {
                     continue;
                 };
-                result.scrubber_range.accum_ts(ts);
+                result.accum_update_ts(ts);
                 if let Some(metadata) = metadata {
                     result.new_topics.path.insert(topic_id, metadata);
                 }
