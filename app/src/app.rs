@@ -47,8 +47,10 @@ impl Resources {
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
     Tick { dt: buffer::Duration },
+
+    SetPlaybackState(PlaybackState),
+    SetPlaybackSpeed(f64),
     Scrub { scrubber: buffer::Duration },
-    SetPlayback(Playback),
 
     UserInput(UserInputMessage),
 
@@ -82,7 +84,11 @@ pub(crate) enum UserInputMessage {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Model {
-    pub playback: Playback,
+    pub source_mode: SourceMode,
+
+    pub playback_state: PlaybackState,
+    pub playback_speed: f64,
+
     pub scrubber: buffer::Duration,
     pub scrubber_range: Option<ScrubberRange>,
     pub update_period: buffer::Duration,
@@ -120,10 +126,17 @@ pub enum PathMode {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Playback {
-    state: PlaybackState,
-    mode: PlaybackMode,
-    speed: f64,
+pub(crate) enum SourceMode {
+    Live,
+    Log,
+}
+impl SourceMode {
+    fn is_live(&self) -> bool {
+        matches!(self, SourceMode::Live)
+    }
+    fn is_log(&self) -> bool {
+        matches!(self, SourceMode::Log)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -137,20 +150,6 @@ impl PlaybackState {
     }
     pub fn is_paused(&self) -> bool {
         matches!(self, PlaybackState::Paused)
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum PlaybackMode {
-    Live,
-    Log,
-}
-impl PlaybackMode {
-    fn is_live(&self) -> bool {
-        matches!(self, PlaybackMode::Live)
-    }
-    fn is_log(&self) -> bool {
-        matches!(self, PlaybackMode::Log)
     }
 }
 
@@ -237,11 +236,10 @@ impl tea::Model<Message> for Model {
         });
         (
             Self {
-                playback: Playback {
-                    state: PlaybackState::Paused,
-                    mode: PlaybackMode::Live,
-                    speed: 1.0,
-                },
+                playback_state: PlaybackState::Paused,
+                source_mode: SourceMode::Live,
+                playback_speed: 1.0,
+
                 scrubber: Default::default(),
                 scrubber_range: Default::default(),
                 update_period: buffer::Duration::from_millis(33),
@@ -269,21 +267,18 @@ impl tea::Model<Message> for Model {
 
         match message {
             Message::Tick { dt } => {
-                if self.playback.state.is_playing()
+                if self.playback_state.is_playing()
                     && let Some(scrubber_range) = self.scrubber_range
                 {
-                    const MIN_SPEED: f64 = 0.0;
-                    const MAX_SPEED: f64 = 64.0;
-                    let speed = self.playback.speed.clamp(MIN_SPEED, MAX_SPEED);
-                    let scrubber = self.scrubber + dt.mul_f64(speed);
-                    self.scrubber = match self.playback.mode {
-                        PlaybackMode::Live => scrubber,
-                        PlaybackMode::Log => scrubber.min(scrubber_range.duration()),
+                    let scrubber = self.scrubber + dt.mul_f64(self.playback_speed);
+                    self.scrubber = match self.source_mode {
+                        SourceMode::Live => scrubber,
+                        SourceMode::Log => scrubber.min(scrubber_range.duration()),
                     }
                     .max(Default::default());
 
-                    if self.playback.mode.is_live() && self.scrubber >= scrubber_range.duration() {
-                        self.playback.speed = 1.0;
+                    if self.source_mode.is_live() && self.scrubber >= scrubber_range.duration() {
+                        self.playback_speed = 1.0;
                     }
 
                     // TODO: start effect evict_around
@@ -297,13 +292,22 @@ impl tea::Model<Message> for Model {
                     self.scrubber = scrubber.clamp(Default::default(), scrubber_range.duration());
                 }
             }
-            Message::SetPlayback(playback) => self.playback = playback,
+            Message::SetPlaybackState(playback_state) => self.playback_state = playback_state,
+            Message::SetPlaybackSpeed(playback_speed) => {
+                const MIN_SPEED: f64 = 0.0;
+                const MAX_SPEED: f64 = 64.0;
+                self.playback_speed = if playback_speed.is_nan() {
+                    1.0
+                } else {
+                    playback_speed.clamp(MIN_SPEED, MAX_SPEED)
+                };
+            }
             Message::Ingested(ingested) => {
                 self.topics_metadata.update_from(ingested.new_topics);
 
                 let prev_scrubber_range = self.scrubber_range;
-                match self.playback.mode {
-                    PlaybackMode::Live => {
+                match self.source_mode {
+                    SourceMode::Live => {
                         // In Live mode the only persistent storage is the local cache.
                         // That means only data within `eviction_window` is preserved.
                         // View shall present from Model a scrubber within `eviction_window`.
@@ -347,7 +351,7 @@ impl tea::Model<Message> for Model {
                             .max(Default::default());
                         self.scrubber_range = scrubber_range;
                     }
-                    PlaybackMode::Log => {
+                    SourceMode::Log => {
                         // In Log mode metadata is known.
                         // On new metadata range - all data has been reset in ingest.
 
@@ -433,7 +437,7 @@ impl tea::Model<Message> for Model {
     fn subscriptions(&self) -> tea::Subscriptions<Self::Sub> {
         let mut subscriptions = tea::Subscriptions::default();
 
-        if self.user_input.is_active() || self.playback.state.is_playing() {
+        if self.user_input.is_active() || self.playback_state.is_playing() {
             subscriptions.push(Subscription::Tick {
                 dt: std::time::Duration::from_nanos_u128(self.update_period.as_nanos() as u128),
             });

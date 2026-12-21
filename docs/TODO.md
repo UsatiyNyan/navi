@@ -3,12 +3,10 @@
 Open action items, then designs for planned work. How things work today is in
 [ARCHITECTURE.md](ARCHITECTURE.md); its "Open questions" are decisions still to make.
 
-## Playback
+## Eviction
 
-Design in "Playback and time range" in [ARCHITECTURE.md](ARCHITECTURE.md).
-- [ ] Mode out of `Playback`: `SetPlayback` switches the mode but keeps the old mode's range and scrubber. Give the mode its own message that also resets both.
-- [ ] `SetPlayback` rejects a non-finite `speed`: NaN passes the clamp in `Tick` and `SignedDuration::mul_f64` panics on it.
-- [ ] Tests for `update` (`Tick`, `Scrub`, `Ingested` in both modes).
+- [ ] `Resources::evict_around` exists but is never called, and takes one `margin` for everything. Pick it per store inside: `tf_store` ≥ 1 (hold-last), latched data (static mesh instances, paths) 1. Keep a topic's last `Snapshot` (its later `Incremental` items build on it).
+- [ ] Call it around the cursor (`Model::scrubber_ts()`): the `Tick` branch has `// TODO: start effect evict_around` (while `Playing`); the `Live` window is `Model::eviction_window` (180 s).
 
 ## Sources & ingest
 
@@ -17,11 +15,6 @@ Design in "Playback and time range" in [ARCHITECTURE.md](ARCHITECTURE.md).
 - [ ] Sink → publisher requests in `navi.fbs`: re-request ranges dropped by eviction, and static mesh metadata after a device loss.
 - [ ] Log restart resets everything: range and scrubber already do; left `Resources::default()` (all stores + `MeshStore`, the `// TODO: clear resources` in `ingest`) and `Model::topics_metadata` (ids restart at 0, so old entries would attach to new topics; `or_insert` hides it).
 - [ ] `conductor.rs`: a failed ingest is only logged; also tell `tea` with a message.
-
-## Eviction
-
-- [ ] `Resources::evict_around` exists but is never called, and takes one `margin` for everything. Pick it per store inside: `tf_store` ≥ 1 (hold-last), latched data (static mesh instances, paths) 1. Keep a topic's last `Snapshot` (its later `Incremental` items build on it).
-- [ ] Call it around the cursor (`Model::scrubber_ts()`): the `Tick` branch has `// TODO: start effect evict_around` (while `Playing`); the `Live` window is `Model::eviction_window` (180 s).
 
 ## Camera
 
@@ -62,6 +55,11 @@ Next, in this order (path design in "Paths"):
 - [ ] Errors with meaningful context everywhere (`Result`s instead of `unwrap`/`todo!`).
 - [ ] `render::Lifecycle::resume` on `GpuState::Failed` is `todo!()`.
 - [ ] `Visualization::resize` and the conductor's resize branch ("this smells"); the texture helpers in `texture.rs`.
+
+## Playback
+
+Design in "Playback and time range" in [ARCHITECTURE.md](ARCHITECTURE.md).
+- [ ] Tests for `update` (`Tick`, `Scrub`, `Ingested` in both modes).
 
 ## Profiling
 
