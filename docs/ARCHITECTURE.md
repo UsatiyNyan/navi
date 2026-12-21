@@ -47,9 +47,9 @@ and volume, not by paradigm.**
    Model is read-only, so the renderer can't corrupt control state. Retained and
    imperative, the one place side effects belong. Nothing in the 3D scene is diffed.
 
-`view` will describe **UI chrome only** as a small `Element` tree (not built yet). It must
-borrow (`Fn(&Model) -> Element<Msg>`), never consume; `view` returning `()` means the
-"description" has secretly become an imperative do-er.
+UI chrome is planned separately (see "UI chrome"). Whatever describes it must borrow the
+Model (`Fn(&Model) -> …`), never consume it; a `view` returning `()` has secretly become
+an imperative do-er.
 
 ---
 
@@ -62,8 +62,8 @@ borrow (`Fn(&Model) -> Element<Msg>`), never consume; `view` returning `()` mean
   messages, ingest bytes, render init). It's the async / cross-thread boundary; the
   conductor handles each on the event-loop thread.
 - **Turns:** `about_to_wait` drains the queue through `update`, starts the returned effects, and requests a redraw if anything was processed. `RedrawRequested` calls render. Render is never called from `update` or from an effect.
-- **No redraw outcome from `update`:** a processed message is taken as a change. Instead of reporting no-ops, don't send them: a source that would only produce no-op messages shouldn't run (ticks only while `Playing` or camera movement is held, via subscriptions).
-- **Clock:** `Subscription::Tick` emits `Tick { dt }` every 33 ms, with `dt` measured between wakes; a wake past the next deadline skips the missed ticks instead of bursting. It's wanted while `Playing` or while camera movement is held, so a paused, idle app doesn't tick.
+- **No redraw outcome from `update`:** a processed message is taken as a change. Instead of reporting no-ops, don't send them: a source that would only produce no-op messages shouldn't run.
+- **Clock:** a `Tick` subscription, wanted only while `Playing` or camera movement is held, so a paused, idle app doesn't tick. `dt` is measured between wakes; a late wake skips the missed ticks instead of bursting.
 - **`render::Lifecycle` knows winit and wgpu, not TEA.** Initialization is async and
   independent of suspend/resume; suspend drops nothing.
 
@@ -88,7 +88,7 @@ borrow (`Fn(&Model) -> Element<Msg>`), never consume; `view` returning `()` mean
   exposes only `ingest(bytes)`, so effects can't send `RenderInitialized` and the like.
 - Capabilities don't expose the Model or render state.
 - **Effects are one-shot; long-lived sources are Elm-style subscriptions.** Lustre-style effects alone leave teardown owned by hand. `Model::subscriptions(&self)` declares the wanted sources as data (`type Sub: Eq + Hash + Clone`); the descriptor is the identity: still wanted → keeps running, gone → cancelled, parameters changed → restarted. The Model holds no handles and never starts or stops anything.
-- **`App` reconciles** after `new()` (after the init effects) and after each turn that processed a message: it keeps `HashMap<Sub, SubscriptionHandle>`, drops handles no longer wanted, and spawns `Model::subscribe(sub, cs)` for new ones. `subscribe` returns an unboxed `impl PlatformFuture<()>`, so the runtime boxes once, after wrapping it in `futures_util::future::abortable`. `SubscriptionHandle` aborts on `Drop` (a bare `AbortHandle` doesn't), so removal and dropping `App` both cancel; the inner future is dropped (tokio's sleep deregisters; on wasm the JS timer fires once into a dropped `JsFuture`).
+- **`App` reconciles** after `new()` and after each turn that processed a message. `SubscriptionHandle` aborts on `Drop` (a bare `AbortHandle` doesn't), so removal and dropping `App` both cancel; on wasm a cancelled timer still fires once, into a dropped future.
 
 ### Platforms
 
@@ -98,7 +98,7 @@ borrow (`Fn(&Model) -> Element<Msg>`), never consume; `view` returning `()` mean
   tasks would stop being polled.
 - Wasm: `start(canvas)` hands the conductor to winit's web loop; `spawn_local`, no `Send`
   (`Rc`), tasks may capture JS values.
-- Time (`platform::MonotonicInstant`, `platform::MonotonicSleep`): `std::time::Instant` and `tokio::time::sleep` on native; `performance.now()` and a `setTimeout` promise on wasm, where `std::time::Instant::now()` panics. Wall-clock time is `buffer::Timestamp::now()` (jiff's `js` feature, `Date.now()` on wasm): ms resolution and not monotonic, so not for `dt`.
+- Time: monotonic time goes through `platform` (`std::time::Instant::now()` panics on wasm). Wall-clock `buffer::Timestamp::now()` is ms resolution and not monotonic on wasm, so never for `dt`.
 
 ### Render is *not* an effect
 
@@ -117,7 +117,7 @@ Effects feed the loop (output: messages). Render reads the world (output: pixels
 ### Single writer, metadata to the Model
 
 An effect produces wire bytes → `ext.ingest` → the conductor writes `Resources` (the only
-writer) → it enqueues `Ingested` (scrubber range, new topic ids), created *after* the
+writer) → it enqueues `Ingested` (time range, new topic ids), created *after* the
 write → `update` folds the metadata → render reads `Resources` at the cursor.
 
 **The Model is a message board between the pure and impure worlds.** `update` writes
@@ -145,10 +145,23 @@ through `update`.
   generated accessors straight into stored types (no owned wire structs).
 - **Wire input never panics**: bad stamps drop the sample, a bad envelope drops the
   payload, both logged.
-- Every sample stamp extends the scrubber range, so `Live` follows streams that never send
-  `LogMetadata.end`.
 - No `&Device` needed, so ingest is testable headless and data can arrive before the GPU
   exists.
+
+### Playback and time range
+
+- **The mode decides where the range comes from.** `Live`: the local cache is the only
+  storage, so the range is what's held, the last `eviction_window` of sample stamps;
+  `LogMetadata` is ignored. `Log`: the publisher knows the whole log, so the range is
+  `LogMetadata`; sample stamps are ignored.
+- **The scrubber is an offset into the range**, not a timestamp, so a slider maps onto
+  `0..duration` directly. When the `Live` window slides, the offset shifts to stay on the
+  same stamp until that stamp leaves the window.
+- **`Live` may run ahead of the data**: while playing, the scrubber follows wall time past
+  the newest stamp (render holds the last sample). Catching up at a speed above 1 drops
+  back to 1 at the edge.
+- **In `Log`, a `LogMetadata` is a restart**: it replaces the range and rewinds, even for
+  the same range, and the stores reset with it.
 
 ### Stores ([lib/src/buffer/](../lib/src/buffer/))
 
@@ -200,7 +213,7 @@ through `update`.
 
 ## Rendering ([visualization/mod.rs](../app/src/visualization/mod.rs))
 
-- **Event-driven redraw, not clocked.** No messages ⇒ no redraw ⇒ genuine idle. Frame rate is an emergent ceiling, never a floor. The clock runs only while `Playing` or camera movement is held.
+- **Event-driven redraw, not clocked.** No messages ⇒ no redraw ⇒ genuine idle. Frame rate is an emergent ceiling, never a floor.
 - **No scene diffing.** Camera changes only the view matrix; data changes are known deltas
   (`Snapshot`/`Incremental`). This only holds because data is not in the view tree.
 - **Each buffer region is written at most once per frame.** `queue.write_buffer` is
@@ -211,17 +224,12 @@ through `update`.
 - **Uploads happen before the pass opens**: a reallocated storage buffer rebuilds its bind
   group, and `GpuBuffer::extend` records a copy into the encoder that an open pass
   borrows.
-- **Shared bind groups, one pipeline per primitive**: `UnlitBindings` holds the TF frames
-  (group 0), the camera uniform with `mvp` and `viewport` (group 1) and the point cloud
-  points (group 2). The mesh and point cloud pipelines are built from its one layout; the
-  pass sets the groups once, then switches pipelines.
-- **One instance buffer for all meshes**, one TF frames array per frame; the vertex shader
-  composes `mvp * frame_tf * instance_tf` ([unlit.wgsl](../app/src/visualization/shader/unlit.wgsl)).
-- **Point clouds are camera-facing quads**: WebGPU has no point size, so `vs_point_cloud`
-  reads point `vertex_index / 6` from the storage buffer and offsets corner `% 6` in clip
-  space by `corner * size_px / viewport * clip.w` (the perspective divide cancels the
-  `clip.w`, so the size stays in pixels). `size_px` is per cloud and at least 1, so there
-  is no separate 1px `PointList` pipeline.
+- **Shared bind groups, one pipeline per primitive**: every pipeline is built from one
+  layout (`UnlitBindings`); the pass sets the groups once, then switches pipelines.
+- **One instance buffer for all meshes**, one TF frames array per frame.
+- **Point clouds are camera-facing quads**: WebGPU has no point size, so each point is
+  expanded in clip space, sized in pixels. The size is at least 1, so there is no
+  separate `PointList` pipeline.
 - **Incremental accumulates**: each topic is walked back to its last `Snapshot`, then
   drawn oldest first from it (`range_from_snapshot`), so an append extends the batch's
   cached prefix.
@@ -231,10 +239,9 @@ through `update`.
 ### Camera and world up ([camera.rs](../app/src/visualization/camera.rs))
 
 - **Camera frame**: glam's right-handed view convention, `−Z` forward, `X` right, `Y` up.
-- **Camera state is on the Model** (`CameraModel`: `eye` and yaw/pitch shared by both
-  modes, plus a `CameraMode` enum: `Fly`, or `Follow`, attached to a pose with `eye` and
-  yaw/pitch in the pose's frame). The view is the inverse of the camera pose `(eye, rotation)`: no target
-  and no `look_at` up vector.
+- **Camera state is on the Model**, `Fly` or `Follow` (attached to a pose, `eye` and
+  yaw/pitch in its frame). The view is the inverse of the camera pose: no target and no
+  `look_at` up vector.
 - **World up is a viewer convention (`camera::UP = Y`), not a data conversion.** Transforms
   are relative, so a publisher's tree (ROS `Z`-up or `Y`-up) is stored and rendered as
   sent. Only what assumes an up depends on it: the yaw axis, fly up/down and a path's
@@ -250,19 +257,38 @@ through `update`.
   nothing.
 - **Dynamic meshes: one packed VB/IB for all topics**, sub-ranges drawn with
   `base_vertex`/`first_index`, one instance each (the vertices carry the placement).
-- **Point clouds: one packed storage buffer for all topics**, one
-  `PointCloudInstance { frame, size_px }` and one `draw(6 * first..6 * last, k..k+1)` per
-  cloud.
+- **Point clouds: one packed storage buffer for all topics**, one instance and one draw
+  per cloud.
 - **Prefix cache against the previous frame** (dynamic meshes and point clouds): the
   shared prefix of this frame's and last frame's `(topic, ts)` entries is already on the
   GPU (offsets are cumulative, so the same prefix means the same layout). Unchanged frames
-  upload nothing; otherwise upload from the first difference
-  ([gpu_buffer.rs](../app/src/visualization/shader/gpu_buffer.rs) `extend`, which grows
-  with a GPU-side copy; `GpuBufferWithBinding::extend` also rebinds on realloc). Topics
-  are concatenated, so only appends to the last topic stay cheap; an append to an earlier
-  one re-uploads every topic after it.
+  upload nothing; otherwise upload from the first difference, growing with a GPU-side
+  copy. Topics are concatenated, so only appends to the last topic stay cheap; an append
+  to an earlier one re-uploads every topic after it.
 - **The instance buffer is rewritten every frame**: TF slots depend on request order, so
   an unchanged entry can get a new `frame`.
+
+---
+
+## UI chrome (planned, not built)
+
+- **Two UIs, one contract.** Web: DOM + JS (HTML/CSS, Tailwind) over the canvas. Native:
+  Blitz as a library (`blitz-dom` + `blitz-paint` + `anyrender_vello`, without
+  `blitz-shell`), the same HTML and Tailwind-compiled CSS with no JS; the conductor keeps
+  the loop and composites the UI texture over the 3D pass. Both only read a `UiState`
+  snapshot and only send `Message`s, so behavior can't diverge; with no JS on native, web
+  JS only binds events and renders `UiState`.
+- **`UiState` is derived, never stored**: `ui_state(&Model, &Resources) -> UiState`
+  (playback, cursor, scrubber range, topic names and settings; names live in `Resources`,
+  hence both). Tested headless once, for both UIs. The Model stays the only source of
+  truth; a UI keeps no state beyond the gesture in progress.
+- **UI events are an outside source**, like ingest: a press enters through the
+  `EventLoopProxy` as a `Message`, and `update` stays the only writer. Both UIs are
+  retained: the press comes from event dispatch, nothing runs during render.
+- **Web goes through the wasm host API** (TODO.md): `send` (JS → `Message`, via the proxy)
+  and `UiState` pushed to a JS callback after a turn that changed it, never polled. The
+  DOM gets the pointer first (overlay container `pointer-events: none`, controls `auto`);
+  misses fall through to the canvas.
 
 ---
 
@@ -274,8 +300,7 @@ A tree whose nodes *own* their attributes is the composite pattern, the *opposit
 ECS, whose defining property is components living outside the entity in per-type arrays,
 iterated by systems. There are no systems here; there is `update`. Importing the label
 invites systems to fight `update` for ownership of logic. The per-type stores look
-ECS-ish but are just storage: ingest writes, render reads. If the `Element` tree ever
-needs optimizing, the fix is `enum Attribute` (inline, no vtable), not ECS storage.
+ECS-ish but are just storage: ingest writes, render reads.
 
 ### `lib` vs `app`
 
@@ -300,6 +325,10 @@ policies, payload and transform math types, shaders, batches.
   setting does the job (see "Camera and world up").
 - **Expanding paths into triangles on the CPU**: multiplies stored and uploaded data and
   bakes in the width.
+- **Other native UIs** (instead of Blitz): Dioxus (signals next to the Model, `dx`
+  tooling, `dioxus-native` owns the winit loop); egui (immediate mode: input waits on a
+  frame and render would emit messages; looks match web only through tokens); an own
+  `Element` tree (the most work).
 
 ---
 
@@ -329,7 +358,7 @@ real subsystems off it.**
 | 4 | First geometry with a real VP matrix | done |
 | 5 | Camera as control state: orbit, then fly, then fly→orbit + picking | state on the Model, both modes, view from the pose, drag/fov/keyboard done; mode switching, fly→orbit and picking open |
 | 6 | Time-indexed buffer layer, ingest, rendering at the cursor | stores, ingest, transforms, static + dynamic meshes, point clouds, paths (SDF and miter joins), cursor, follow pose, pose gizmos done; eviction open |
-| 7 | UI chrome: `Element` tree over the viewport | not started |
+| 7 | UI chrome: DOM + JS on web, Blitz on native | not started |
 
 Camera sub-order: single-mode orbit → both modes in isolation → orbit→fly → fly→orbit
 (needs the pivot decision) → picking (only if the pivot decision requires it).

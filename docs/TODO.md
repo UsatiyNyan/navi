@@ -3,18 +3,25 @@
 Open action items, then designs for planned work. How things work today is in
 [ARCHITECTURE.md](ARCHITECTURE.md); its "Open questions" are decisions still to make.
 
+## Playback
+
+Design in "Playback and time range" in [ARCHITECTURE.md](ARCHITECTURE.md).
+- [ ] Mode out of `Playback`: `SetPlayback` switches the mode but keeps the old mode's range and scrubber. Give the mode its own message that also resets both.
+- [ ] `SetPlayback` rejects a non-finite `speed`: NaN passes the clamp in `Tick` and `SignedDuration::mul_f64` panics on it.
+- [ ] Tests for `update` (`Tick`, `Scrub`, `Ingested` in both modes).
+
 ## Sources & ingest
 
-- [ ] Synthetic source on a timer (a subscription): today `synthetic::live` ingests everything once at init, with the update_type test steps stamped ahead of time (`now + k·5s`). `Live` puts the cursor on the last stamp, so only the final step of the last cycle shows. Send each step when it's due instead.
+- [ ] Synthetic source on a timer (a subscription): today `synthetic::live` ingests everything once at init, with the update_type test steps stamped ahead of time (`now + k·5s`, up to `now + 295s`), so the `Live` range already spans stamps in the future. Send each step when it's due instead.
 - [ ] Real source (ws) on the same path as the synthetic one: a subscription (`Subscription::Ws { url }`, wanted while a log is open, not only in `Live`) that forwards bytes through `ext.ingest`.
 - [ ] Sink → publisher requests in `navi.fbs`: re-request ranges dropped by eviction, and static mesh metadata after a device loss.
-- [ ] Log switch resets everything: `Resources::default()` (all stores + `MeshStore`), the scrubber range, and `Model::topics_metadata` (ids restart at 0, so old entries would attach to new topics; `or_insert` hides it). One explicit reset message.
+- [ ] Log restart resets everything: range and scrubber already do; left `Resources::default()` (all stores + `MeshStore`, the `// TODO: clear resources` in `ingest`) and `Model::topics_metadata` (ids restart at 0, so old entries would attach to new topics; `or_insert` hides it).
 - [ ] `conductor.rs`: a failed ingest is only logged; also tell `tea` with a message.
 
 ## Eviction
 
 - [ ] `Resources::evict_around` exists but is never called, and takes one `margin` for everything. Pick it per store inside: `tf_store` ≥ 1 (hold-last), latched data (static mesh instances, paths) 1. Keep a topic's last `Snapshot` (its later `Incremental` items build on it).
-- [ ] Call it once per frame around the cursor (`model.scrubber`).
+- [ ] Call it around the cursor (`Model::scrubber_ts()`): the `Tick` branch has `// TODO: start effect evict_around` (while `Playing`); the `Live` window is `Model::eviction_window` (180 s).
 
 ## Camera
 
@@ -37,15 +44,18 @@ Camera state is on the Model with fly and follow modes (see "Camera and world up
 - [ ] Pointcloud use world size and sdf for render
 
 Next, in this order (path design in "Paths"):
-- [ ] Path mode toggle: a message that sets `Model::path_mode` (`PathMode::SDF` at init; render picks the path pipeline from it).
+- [ ] Path mode toggle: a message that sets `Model::path_mode`.
 - [ ] Offsets in `EntriesBookkeeping`: each entry stores its start offset, `(topic, ts, O)` (`O` is the first vertex for pcl and path, first vertex + first index for dmesh), compared by `(topic, ts)` only, since equal prefixes have equal offsets. `finalize` returns the first changed entry's offset (`None` = all cached), so the upload no longer reads `draws[cached_count]` and draws are a plain per-batch `Vec`. Path then goes back to one entry per item with several draws (today it pushes one entry per polyline to keep `draws[cached_count]` in step). Buffers and instances stay per batch, not generic.
 - [ ] Per-topic packed ranges in the dmesh and pcl batches. Entries are concatenated across topics and the cache keeps only the longest unchanged prefix, so only appends to the last topic are cheap: an append to an earlier topic re-uploads every topic after it.
 
 ## UI chrome
 
-- [ ] `view` → small `Element` tree (panels, legend, buttons), composited over the viewport. Decide how UI hit-testing coexists with 3D picking (which layer gets the pointer event first?).
 - [ ] Topic list (per store, enable toggles), built from `Resources` at draw time (see "Filtering").
-- [ ] Scrubber + playback controls sending `Scrub` / `SetPlayback` (no sender exists yet).
+- [ ] Scrubber + playback controls sending `Scrub` / `SetPlayback` (no sender exists yet). In `Live` the scrubber can be past the range's end.
+- [ ] `UiState` + `ui_state(&Model, &Resources)`, tested headless; both UIs read only it (see "UI chrome" in [ARCHITECTURE.md](ARCHITECTURE.md)).
+- [ ] Scrubber drag: does the slider follow the Model while dragging, or own its value until release?
+- [ ] Blitz spike: one panel composited over the 3D pass (read `blitz-shell` for the winit glue), pointer events hit the UI before the camera. Blitz is 0.2.x: check its CSS coverage for the panels.
+- [ ] Web keyboard: check where winit's web backend attaches key listeners (canvas or document). If document, typing in a DOM input also drives the camera.
 
 ## Robustness
 
@@ -61,8 +71,10 @@ Next, in this order (path design in "Paths"):
 
 `start(canvas)` exists and runs the same conductor. Later, in phases:
 - [ ] `send`: enqueue messages from JS/UI events.
+  - [ ] Shape: one export per action (`play()`, `scrub(t)`), or one `send(msg)` with serde (`serde-wasm-bindgen`, maybe `tsify` for TS types).
 - [ ] A way to feed a source from JS (or a ws source inside wasm).
 - [ ] `snapshot`/`view`: read model-derived output from JS, if the UI lives outside.
+  - [ ] Push, not poll: JS registers a callback; the conductor calls it with `UiState` after a turn that changed it. Topic list changes arrive as `Ingested`.
 
 ## Deferred
 
@@ -148,8 +160,8 @@ skipped is the redraw, by waking at the next moment the scene can change:
 - after a render, if `TransformBatch` interpolated any edge → next display frame;
   otherwise → the earliest stamp after the cursor across all timelines and dynamic edges
   (`Timeline::query_next`);
-- in `Playing { speed }`, wake at `(next_change - cursor) / speed`
-  (`ControlFlow::WaitUntil`); `Live` is already event-driven (redraw on `Ingested`).
+- in `Playing`, wake at `(next_change - cursor) / playback.speed`
+  (`ControlFlow::WaitUntil`), in both modes: `Live` also advances the scrubber on `Tick`.
 
 Pays off only for sparse logs and slow playback (an idle `Paused` already doesn't tick).
 
