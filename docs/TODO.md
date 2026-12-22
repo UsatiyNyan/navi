@@ -3,11 +3,6 @@
 Open action items, then designs for planned work. How things work today is in
 [ARCHITECTURE.md](ARCHITECTURE.md); its "Open questions" are decisions still to make.
 
-## Eviction
-
-- [ ] `Resources::evict_around` exists but is never called, and takes one `margin` for everything. Pick it per store inside: `tf_store` ≥ 1 (hold-last), latched data (static mesh instances, paths) 1. Keep a topic's last `Snapshot` (its later `Incremental` items build on it).
-- [ ] Call it around the cursor (`Model::scrubber_ts()`): the `Tick` branch has `// TODO: start effect evict_around` (while `Playing`); the `Live` window is `Model::eviction_window` (180 s).
-
 ## Sources & ingest
 
 - [ ] Synthetic source on a timer (a subscription): today `synthetic::live` ingests everything once at init, with the update_type test steps stamped ahead of time (`now + k·5s`, up to `now + 295s`), so the `Live` range already spans stamps in the future. Send each step when it's due instead.
@@ -221,3 +216,5 @@ Pays off only for sparse logs and slow playback (an idle `Paused` already doesn'
 - [x] Clock as a subscription: `Subscription::Tick { dt: 33ms }` is wanted while `Playing` or while camera movement is held, so a paused, idle app neither ticks nor redraws. Each start is a fresh `MonotonicSleep`, so the first `Tick` doesn't carry the idle time; a `Tick` queued after cancellation only does what the current state allows.
 - [x] Camera movement over time: held keys move `eye` on each `Tick` by `dt` (2 units/s); `Focused(false)` clears the held keys so a missed key-up doesn't drift.
 - [x] `lib::platform`: `PlatformSend` / `PlatformSendSync` marker traits (`Send` / `Send + Sync` on native, nothing on wasm), `PlatformFuture<O>`, `PlatformPtr` / `PlatformWeak`; `Task` and `EmitterPtr` are built from them with no `cfg` in `tea`.
+- [x] `Resources::evict_around` exists but is never called, and takes one `margin` for everything. Pick it per store inside: `tf_store` ≥ 1 (hold-last), latched data (static mesh instances, paths) 1. Keep a topic's last `Snapshot` (its later `Incremental` items build on it).
+- [x] Call it around the cursor (`Model::scrubber_ts()`): the `Tick` branch has `// TODO: start effect evict_around` (while `Playing`); the `Live` window is `Model::eviction_window` (180 s).

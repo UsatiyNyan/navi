@@ -1,4 +1,5 @@
 use crate::{app, conductor};
+use lib::buffer;
 use winit::event_loop as wel;
 
 pub(crate) struct WinitEmitter {
@@ -40,6 +41,12 @@ impl IngestExt {
         let _ = self
             .event_loop_proxy
             .send_event(conductor::ConductorMessage::Ingest(payload));
+    }
+
+    pub fn evict(&self, ts: buffer::Timestamp) {
+        let _ = self
+            .event_loop_proxy
+            .send_event(conductor::ConductorMessage::Evict(ts));
     }
 }
 

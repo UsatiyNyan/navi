@@ -24,23 +24,26 @@ pub(crate) struct Resources {
 }
 
 impl Resources {
-    fn evict_around(&mut self, ts: buffer::Timestamp, window: buffer::Duration, margin: usize) {
-        self.tf_store.evict_around(ts, window, margin);
+    pub fn evict_around(&mut self, ts: buffer::Timestamp, window: buffer::Duration) {
+        let pred = |ut| ut == proto::UpdateType::Snapshot;
+
+        const DEFAULT_MARGIN: usize = 1;
+        self.tf_store.evict_around(ts, window, DEFAULT_MARGIN);
         self.pose_topics
             .iter_mut()
-            .for_each(|(_, tl)| tl.evict_around(ts, window, margin));
+            .for_each(|(_, tl)| tl.evict_around(ts, window, DEFAULT_MARGIN));
         self.pcl_topics
             .iter_mut()
-            .for_each(|(_, tl)| tl.evict_around(ts, window, margin));
+            .for_each(|(_, tl)| tl.evict_preserve_by(ts, window, |v| pred(v.update_type)));
         self.smesh_topics
             .iter_mut()
-            .for_each(|(_, tl)| tl.evict_around(ts, window, margin));
+            .for_each(|(_, tl)| tl.evict_preserve_by(ts, window, |v| pred(v.update_type)));
         self.dmesh_topics
             .iter_mut()
-            .for_each(|(_, tl)| tl.evict_around(ts, window, margin));
+            .for_each(|(_, tl)| tl.evict_preserve_by(ts, window, |v| pred(v.update_type)));
         self.path_topics
             .iter_mut()
-            .for_each(|(_, tl)| tl.evict_around(ts, window, margin));
+            .for_each(|(_, tl)| tl.evict_preserve_by(ts, window, |v| pred(v.update_type)));
     }
 }
 
@@ -99,6 +102,7 @@ pub(crate) struct Model {
     pub camera: camera::CameraModel,
     pub path_mode: PathMode,
     pub eviction_window: buffer::Duration,
+    pub eviction_throttle: tea::Throttle,
 }
 impl Model {
     pub(crate) fn scrubber_ts(&self) -> Option<buffer::Timestamp> {
@@ -131,10 +135,10 @@ pub(crate) enum SourceMode {
     Log,
 }
 impl SourceMode {
-    fn is_live(&self) -> bool {
+    pub fn is_live(&self) -> bool {
         matches!(self, SourceMode::Live)
     }
-    fn is_log(&self) -> bool {
+    pub fn is_log(&self) -> bool {
         matches!(self, SourceMode::Log)
     }
 }
@@ -256,6 +260,7 @@ impl tea::Model<Message> for Model {
                 },
                 path_mode: PathMode::MITER,
                 eviction_window: buffer::Duration::from_secs(180),
+                eviction_throttle: tea::Throttle::new(buffer::Duration::from_secs(1)),
             },
             vec![ingest_effect],
         )
@@ -281,7 +286,21 @@ impl tea::Model<Message> for Model {
                         self.playback_speed = 1.0;
                     }
 
-                    // TODO: start effect evict_around
+                    if self.eviction_throttle.tick(dt) {
+                        let ts = match self.source_mode {
+                            SourceMode::Live => self.scrubber_range.map(|r| r.end),
+                            SourceMode::Log => self.scrubber_ts(),
+                        };
+                        if let Some(ts) = ts {
+                            effects.push(Box::new(
+                                move |cs: &tea::Capabilities<Message, Self::Ext>| {
+                                    if let Some(ext) = cs.ext().upgrade() {
+                                        ext.evict(ts);
+                                    }
+                                },
+                            ));
+                        }
+                    }
                 }
                 if self.user_input.is_active() {
                     self.camera.update_movement(self.user_input.movement, dt);

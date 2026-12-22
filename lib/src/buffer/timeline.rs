@@ -61,11 +61,7 @@ impl<T> Timeline<T> {
     }
 
     pub fn evict_around(&mut self, ts: Timestamp, window: Duration, margin: usize) {
-        let lower_bound = ts.checked_sub(window).unwrap_or(Timestamp::MIN);
-        let upper_bound = ts
-            .checked_add(window)
-            .and_then(|x| x.checked_add(Duration::from_nanos(1)))
-            .ok();
+        let (lower_bound, upper_bound) = self.eviction_bounds(ts, window);
 
         let first_kept = match margin.checked_sub(1) {
             Some(n) => self.tree.range(..lower_bound).nth_back(n).map(|(k, _)| *k),
@@ -80,6 +76,44 @@ impl<T> Timeline<T> {
         if let Some(first_dropped) = first_dropped {
             let _ = self.tree.split_off(&first_dropped);
         }
+    }
+
+    pub fn evict_preserve_by(
+        &mut self,
+        ts: Timestamp,
+        window: Duration,
+        pred: impl Fn(&T) -> bool,
+    ) {
+        let (lower_bound, upper_bound) = self.eviction_bounds(ts, window);
+
+        let first_kept = self
+            .tree
+            .range(..=lower_bound)
+            .rev()
+            .find(|(_, v)| pred(v))
+            .map(|(k, _)| *k);
+        let first_dropped = upper_bound.and_then(|upper_bound| {
+            self.tree
+                .range(upper_bound..)
+                .find(|(_, v)| pred(v))
+                .map(|(k, _)| *k)
+        });
+
+        if let Some(first_kept) = first_kept {
+            self.tree = self.tree.split_off(&first_kept);
+        }
+        if let Some(first_dropped) = first_dropped {
+            let _ = self.tree.split_off(&first_dropped);
+        }
+    }
+
+    fn eviction_bounds(&self, ts: Timestamp, window: Duration) -> (Timestamp, Option<Timestamp>) {
+        let lower_bound = ts.checked_sub(window).unwrap_or(Timestamp::MIN);
+        let upper_bound = ts
+            .checked_add(window)
+            .and_then(|x| x.checked_add(Duration::from_nanos(1)))
+            .ok();
+        (lower_bound, upper_bound)
     }
 }
 
@@ -433,5 +467,87 @@ mod tests {
         high.insert(near_max, -1);
         high.evict_around(near_max, Duration::from_secs(10), 1);
         assert_eq!(keys(&high), [2, -1]);
+    }
+
+    // `snapshots` are the samples `pred` preserves, every other sample builds on the previous one
+    fn preserved(secs: &[i64], snapshots: &[i64], ts: i64, window: i64) -> Vec<i64> {
+        let mut timeline = timeline(secs);
+        timeline.evict_preserve_by(at(ts), Duration::from_secs(window), |v| {
+            snapshots.contains(v)
+        });
+        keys(&timeline)
+    }
+
+    #[test]
+    fn evict_preserve_by_keeps_from_last_snapshot_before_to_first_snapshot_after() {
+        // window [4, 8]: 3 is kept to rebuild 4.., everything from 10 is dropped, 9 stays
+        let all = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        assert_eq!(preserved(&all, &[0, 3, 10], 6, 2), [3, 4, 5, 6, 7, 8, 9]);
+    }
+
+    #[test]
+    fn evict_preserve_by_stops_at_a_snapshot_on_the_lower_bound() {
+        // 4 sits exactly on the lower bound and is enough to rebuild the window, 2 and 3 go;
+        // 8 on the upper bound doesn't cut, the cut is at the first snapshot after the window
+        let all = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        assert_eq!(preserved(&all, &[2, 4, 8, 10], 6, 2), [4, 5, 6, 7, 8, 9]);
+        // zero window: a snapshot at ts is enough
+        assert_eq!(preserved(&[0, 1, 2, 3, 4], &[0, 2, 4], 2, 0), [2, 3]);
+    }
+
+    #[test]
+    fn evict_preserve_by_without_a_snapshot_on_a_side_keeps_that_side() {
+        let all = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+        // nothing before the window to rebuild from: the leading samples stay
+        assert_eq!(preserved(&all, &[7], 4, 1), [0, 1, 2, 3, 4, 5, 6]);
+        // nothing after the window to cut at: the trailing samples stay
+        assert_eq!(preserved(&all, &[1], 4, 1), [1, 2, 3, 4, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn evict_preserve_by_with_constant_pred() {
+        let all = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+        // every sample is a snapshot: same as margin 0
+        assert_eq!(preserved(&all, &all, 4, 1), evicted(&all, 4, 1, 0));
+        assert_eq!(preserved(&all, &all, 4, 2), evicted(&all, 4, 2, 0));
+        // unless the window has no sample on its lower bound: one hold-last sample below
+        assert_eq!(preserved(&[0, 2, 4, 6, 8], &[0, 2, 4, 6, 8], 4, 1), [2, 4]);
+        // no snapshots at all: nothing can be dropped
+        assert_eq!(preserved(&all, &[], 4, 1), all);
+    }
+
+    #[test]
+    fn evict_preserve_by_with_empty_window() {
+        // cursor after the data: hold-last needs the last snapshot and everything after it
+        assert_eq!(preserved(&[10, 11, 12], &[10], 100, 5), [10, 11, 12]);
+        assert_eq!(preserved(&[10, 11, 12, 13], &[10, 12], 100, 5), [12, 13]);
+        // cursor before the data: cut at the first snapshot
+        assert_eq!(preserved(&[10, 11, 12], &[10], 0, 5), Vec::<i64>::new());
+        assert_eq!(preserved(&[10, 11, 12], &[12], 0, 5), [10, 11]);
+    }
+
+    #[test]
+    fn evict_preserve_by_on_empty_and_idempotent() {
+        assert_eq!(preserved(&[], &[], 0, 1), Vec::<i64>::new());
+
+        let pred = |v: &i64| v % 3 == 0;
+        let mut twice = timeline(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        twice.evict_preserve_by(at(5), Duration::from_secs(1), pred);
+        assert_eq!(keys(&twice), [3, 4, 5, 6, 7, 8]);
+        twice.evict_preserve_by(at(5), Duration::from_secs(1), pred);
+        assert_eq!(keys(&twice), [3, 4, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn evict_preserve_by_with_overflowing_window() {
+        let all = [0, 1, 2, 3];
+        assert_eq!(preserved(&all, &all, 1, i64::MAX / 2), all);
+
+        // upper side overflows (nothing to cut), lower side still cuts at the snapshot
+        let near_max = Timestamp::MAX - Duration::from_secs(1);
+        let mut high = timeline(&[0, 1, 2, 3]);
+        high.insert(near_max, -1);
+        high.evict_preserve_by(near_max, Duration::from_secs(10), |v| *v == 2);
+        assert_eq!(keys(&high), [2, 3, -1]);
     }
 }

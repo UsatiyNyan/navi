@@ -1,5 +1,5 @@
 use super::{app, platform, visualization};
-use lib::{render, tea};
+use lib::{render, tea, buffer};
 use std::rc::Rc;
 use winit::{application as wa, event as we, event_loop as wel, window as ww};
 
@@ -8,6 +8,7 @@ pub(crate) enum ConductorMessage {
     RenderInitialized(anyhow::Result<render::Handle>),
     Message(app::Message),
     Ingest(app::BufferPayload),
+    Evict(buffer::Timestamp),
 }
 
 pub(crate) struct Conductor {
@@ -84,6 +85,10 @@ impl wa::ApplicationHandler<ConductorMessage> for Conductor {
                 Err(e) => {
                     log::error!("ingest failed, skipping: {e} TODO: enqueue message for tea");
                 }
+            },
+            ConductorMessage::Evict(ts) => {
+                let model = self.tea.model();
+                self.resources.evict_around(ts, model.eviction_window);
             },
         }
     }
