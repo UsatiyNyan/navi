@@ -23,6 +23,9 @@
           just
           lld
           flatbuffers
+          pkg-config
+          fontconfig
+          python3
 
           # graphics
           wayland
@@ -35,7 +38,7 @@
           vulkan-headers
         ];
         extraShellHook = ''
-          export LD_LIBRARY_PATH="${pkgs.wayland}/lib:${pkgs.libxkbcommon}/lib:${pkgs.vulkan-loader}/lib:/run/opengl-driver/lib:$LD_LIBRARY_PATH"
+          export LD_LIBRARY_PATH="${pkgs.wayland}/lib:${pkgs.fontconfig.lib}/lib:${pkgs.libxkbcommon}/lib:${pkgs.vulkan-loader}/lib:/run/opengl-driver/lib:$LD_LIBRARY_PATH"
           export XDG_DATA_DIRS="/run/opengl-driver/share:$XDG_DATA_DIRS"
         '';
         extraNixvimComponents = [

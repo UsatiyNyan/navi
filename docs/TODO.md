@@ -3,6 +3,23 @@
 Open action items, then designs for planned work. How things work today is in
 [ARCHITECTURE.md](ARCHITECTURE.md); its "Open questions" are decisions still to make.
 
+## UI chrome
+
+- [ ] Blitz spike: one static panel composited over the 3D pass (read `blitz-shell` for the winit glue), pointer events hit the UI before the camera. Check Blitz 0.3 beta's CSS coverage for the panels.
+  - [ ] Own `vello::Renderer` on the `render::Handle` device; only `VelloScenePainter` from anyrender_vello (`VelloWindowRenderer` / `VelloImageRenderer` each create their own device, so their output can't be composited).
+  - [ ] Setup next to `Visualization::new` in `RenderInitialized`: `HtmlDocument::from_html` from an `include_str!`'d page with the compiled CSS in a `<style>`; an `Rgba8Unorm` `STORAGE_BINDING | TEXTURE_BINDING` texture at surface size, recreated on `Resized`.
+  - [ ] Per frame, after the 3D pass and before `end_frame`: `doc.resolve`, `blitz_paint::paint_scene` into a `vello::Scene`, `render_to_texture` with a transparent base color (it submits on the queue itself, so it lands before our encoder), then a fullscreen-triangle pass with `LoadOp::Load`, no depth, premultiplied-alpha blend.
+  - [ ] sRGB: vello writes sRGB-encoded values into the Unorm texture; sample it through an `Rgba8UnormSrgb` view (`view_formats`) so an sRGB surface doesn't encode twice.
+- [ ] Native input routing in `Conductor::window_event`, before the `UserInput` enqueues: `doc.hit(x, y)`; on a hit, feed blitz-dom's `EventDriver::handle_ui_event` instead of the camera. A press that began on the UI keeps going to it until release (one flag, the only gesture state). Redraw when the hovered node changes (hover styles).
+- [ ] Native `EventHandler`: clicks on tagged elements (e.g. `data-msg="play"`) become `app::Message`s, enqueued directly (already inside `window_event`, like `UserInput`); only web needs the proxy.
+- [ ] Native `UiState` → DOM: when `run_once()` returns `Some`, compute `ui_state`, diff against the previous one, apply via `doc.mutate()` (`set_node_text`, `set_attribute`).
+- [ ] Tailwind: standalone CLI from nixpkgs in the flake, one compiled CSS file shared by web and native (a `justfile` recipe).
+- [ ] Topic list (per store, enable toggles), built from `Resources` at draw time (see "Filtering").
+- [ ] Scrubber + playback controls sending `Scrub` / `SetPlayback` (no sender exists yet). In `Live` the scrubber can be past the range's end.
+- [ ] `UiState` + `ui_state(&Model, &Resources)`, tested headless; both UIs read only it (see "UI chrome" in [ARCHITECTURE.md](ARCHITECTURE.md)).
+- [ ] Scrubber drag: does the slider follow the Model while dragging, or own its value until release?
+- [ ] Web keyboard: check where winit's web backend attaches key listeners (canvas or document). If document, typing in a DOM input also drives the camera.
+
 ## Sources & ingest
 
 - [ ] Synthetic source on a timer (a subscription): today `synthetic::live` ingests everything once at init, with the update_type test steps stamped ahead of time (`now + k·5s`, up to `now + 295s`), so the `Live` range already spans stamps in the future. Send each step when it's due instead.
@@ -35,15 +52,6 @@ Next, in this order (path design in "Paths"):
 - [ ] Path mode toggle: a message that sets `Model::path_mode`.
 - [ ] Offsets in `EntriesBookkeeping`: each entry stores its start offset, `(topic, ts, O)` (`O` is the first vertex for pcl and path, first vertex + first index for dmesh), compared by `(topic, ts)` only, since equal prefixes have equal offsets. `finalize` returns the first changed entry's offset (`None` = all cached), so the upload no longer reads `draws[cached_count]` and draws are a plain per-batch `Vec`. Path then goes back to one entry per item with several draws (today it pushes one entry per polyline to keep `draws[cached_count]` in step). Buffers and instances stay per batch, not generic.
 - [ ] Per-topic packed ranges in the dmesh and pcl batches. Entries are concatenated across topics and the cache keeps only the longest unchanged prefix, so only appends to the last topic are cheap: an append to an earlier topic re-uploads every topic after it.
-
-## UI chrome
-
-- [ ] Topic list (per store, enable toggles), built from `Resources` at draw time (see "Filtering").
-- [ ] Scrubber + playback controls sending `Scrub` / `SetPlayback` (no sender exists yet). In `Live` the scrubber can be past the range's end.
-- [ ] `UiState` + `ui_state(&Model, &Resources)`, tested headless; both UIs read only it (see "UI chrome" in [ARCHITECTURE.md](ARCHITECTURE.md)).
-- [ ] Scrubber drag: does the slider follow the Model while dragging, or own its value until release?
-- [ ] Blitz spike: one panel composited over the 3D pass (read `blitz-shell` for the winit glue), pointer events hit the UI before the camera. Blitz is 0.2.x: check its CSS coverage for the panels.
-- [ ] Web keyboard: check where winit's web backend attaches key listeners (canvas or document). If document, typing in a DOM input also drives the camera.
 
 ## Robustness
 
@@ -81,6 +89,7 @@ Design in "Playback and time range" in [ARCHITECTURE.md](ARCHITECTURE.md).
   - [ ] Extrapolate transforms
   - [ ] Extrapolate and interpolate poses
 - [ ] Hiding `TopicId::from(u32)` / `FrameId::from(u32)` behind a sealed trait.
+- [ ] Blitz beta.8: needs rustc 1.96 in the flake, and moves together with `anyrender_vello 0.17` (both on anyrender 0.16; beta.6 and 0.16.1 are on 0.15). Then recheck the `vello =0.12.0` pin and the `vello_encoding` / `vello_shaders` 0.12.0 lock pins, which only exist to share skrifa 0.49 with blitz (a plain `cargo update` undoes the lock pins).
 
 ---
 

@@ -6,7 +6,15 @@ autobins = false
 
 [features]
 default = []
-native-cli = ["dep:tokio"]
+native-cli = [
+    "dep:tokio",
+    "dep:blitz-dom",
+    "dep:blitz-html",
+    "dep:blitz-paint",
+    "dep:blitz-traits",
+    "dep:anyrender_vello",
+    "dep:vello",
+]
 
 [lib]
 path = "src/lib.rs"
@@ -34,6 +42,12 @@ bitflags.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 env_logger.workspace = true
 tokio = { workspace = true, optional = true }
+blitz-dom = { workspace = true, optional = true }
+blitz-html = { workspace = true, optional = true }
+blitz-paint = { workspace = true, optional = true }
+blitz-traits = { workspace = true, optional = true }
+anyrender_vello = { workspace = true, optional = true }
+vello = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook.workspace = true
